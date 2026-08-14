@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: lottoluck-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lottoluck
+      POSTGRES_USER: lottoluck
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lottoluck_local_only}
+    volumes:
+      - lottoluck_postgres18_data:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:54321:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lottoluck -d lottoluck"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    shm_size: 128mb
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  lottoluck:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: lottoluck:latest
+    container_name: lottoluck
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /app/data
+      DATABASE_URL: postgresql://lottoluck:${POSTGRES_PASSWORD:-lottoluck_local_only}@postgres:5432/lottoluck
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3010:3000"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/health').then(async response => {
+            const body = await response.json();
+            if (!response.ok || body.status !== 'ok') process.exit(1);
+          }).catch(() => process.exit(1));
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    cpus: 1.0
+    mem_limit: 512m
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  lottoluck_postgres18_data:
+    name: lottoluck_postgres18_data

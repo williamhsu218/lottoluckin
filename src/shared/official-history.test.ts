@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeOfficialResults, readStoredOfficialResults } from './official-history';
+import { extractCompleteOfficialResultList, extractOfficialResultList, mergeOfficialResults, readStoredOfficialResults } from './official-history';
 import type { LottoResult } from './lottery';
 
 const draw = (lotteryDrawNum: string, lotteryDrawTime: string): LottoResult => ({
@@ -39,5 +39,23 @@ describe('official lottery history persistence helpers', () => {
     } as unknown as Storage;
 
     expect(readStoredOfficialResults(storage).map(item => item.lotteryDrawNum)).toEqual(['26047']);
+  });
+
+  it('extracts official result lists from supported backend response shapes', () => {
+    const latest = draw('26049', '2026-06-20');
+    const older = draw('26048', '2026-06-17');
+
+    expect(extractOfficialResultList({ value: { list: [latest] } })).toEqual([latest]);
+    expect(extractOfficialResultList({ data: { list: [older] } })).toEqual([older]);
+    expect(extractOfficialResultList([older, { lotteryDrawNum: 'broken' }])).toEqual([older]);
+  });
+
+  it('keeps the complete list for historical backtests while the standard helper remains capped', () => {
+    const results = Array.from({ length: 75 }, (_, index) =>
+      draw(String(27000 - index), '2026-01-01'),
+    );
+
+    expect(extractOfficialResultList({ value: { list: results } })).toHaveLength(50);
+    expect(extractCompleteOfficialResultList({ value: { list: results } })).toHaveLength(75);
   });
 });

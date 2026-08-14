@@ -1,0 +1,14 @@
+.git
+.gitignore
+.vercel
+node_modules
+dist
+build
+coverage
+data
+.env*
+*.log
+.DS_Store
+
+releases
+**/._*

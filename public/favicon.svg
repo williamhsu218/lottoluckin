@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">LottoLuck</title>
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#182233" />
+      <stop offset="0.58" stop-color="#0b1220" />
+      <stop offset="1" stop-color="#080b12" />
+    </linearGradient>
+    <linearGradient id="die" x1="16" y1="24" x2="42" y2="51" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fb7185" />
+      <stop offset="1" stop-color="#dc2626" />
+    </linearGradient>
+    <linearGradient id="orbit" x1="11" y1="45" x2="55" y2="16" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38bdf8" />
+      <stop offset="1" stop-color="#f43f5e" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#bg)" />
+  <path
+    d="M12 43C20 28 34 17 51 18"
+    fill="none"
+    stroke="url(#orbit)"
+    stroke-width="5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M12 43C20 28 34 17 51 18"
+    fill="none"
+    stroke="#e0f2fe"
+    stroke-opacity="0.35"
+    stroke-width="1.5"
+    stroke-linecap="round"
+  />
+  <rect x="15" y="25" width="28" height="28" rx="8" fill="url(#die)" />
+  <rect x="16.5" y="26.5" width="25" height="25" rx="6.5" fill="none" stroke="#fecdd3" stroke-opacity="0.68" />
+  <circle cx="23" cy="33" r="2.6" fill="#fff7ed" />
+  <circle cx="35" cy="33" r="2.6" fill="#fff7ed" />
+  <circle cx="29" cy="39" r="2.6" fill="#fff7ed" />
+  <circle cx="23" cy="45" r="2.6" fill="#fff7ed" />
+  <circle cx="35" cy="45" r="2.6" fill="#fff7ed" />
+  <circle cx="51" cy="18" r="6" fill="#f8fafc" />
+  <circle cx="51" cy="18" r="3.2" fill="#e11d48" />
+</svg>

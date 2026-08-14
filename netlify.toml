@@ -1,12 +1,7 @@
-[[redirects]]
-  from = "/api/lottery/history"
-  to = "/.netlify/functions/history"
-  status = 200
-
-[[redirects]]
-  from = "/api/ai/generate"
-  to = "/.netlify/functions/ai"
-  status = 200
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
 
 [[redirects]]
   from = "/*"

@@ -19,15 +19,76 @@ export interface HistoryLikeRecord {
 export type GenMode = 'random' | 'iching' | 'stats';
 export type DrawConfig = { f: number; b: number; count: number };
 export type PackageDef = { id: string; name: string; price: number; desc: string; configs: DrawConfig[] };
+export type PurchaseOption = {
+  id: 'basic' | 'additional';
+  label: string;
+  packageName: string;
+  price: number;
+  additional: boolean;
+};
 
 export const PACKAGES: PackageDef[] = [
-  { id: 'p_1', name: '单注体验', price: 2, desc: '1注单式，纯粹摸奖', configs: [{ f: 5, b: 2, count: 1 }] },
-  { id: 'p_5', name: '标准满票', price: 10, desc: '单张彩票5注排列', configs: [{ f: 5, b: 2, count: 5 }] },
+  { id: 'p_1', name: '标准1注', price: 2, desc: '1注单式，基本投注', configs: [{ f: 5, b: 2, count: 1 }] },
+  { id: 'p_5', name: '标准5注', price: 10, desc: '5注单式，基本投注', configs: [{ f: 5, b: 2, count: 5 }] },
   { id: 'p_18', name: '18元套票', price: 18, desc: '6注单式 + 1注(5+3)复式', configs: [{ f: 5, b: 2, count: 6 }, { f: 5, b: 3, count: 1 }] },
   { id: 'p_28', name: '28元套票', price: 28, desc: '8注单式 + 1注(6+2)复式', configs: [{ f: 5, b: 2, count: 8 }, { f: 6, b: 2, count: 1 }] },
   { id: 'p_58', name: '58元套票', price: 58, desc: '8注单式 + 1注(7+2)复式', configs: [{ f: 5, b: 2, count: 8 }, { f: 7, b: 2, count: 1 }] },
   { id: 'p_88', name: '88元套票', price: 88, desc: '5单式+(7+2)复式+(6+3)复式', configs: [{ f: 5, b: 2, count: 5 }, { f: 7, b: 2, count: 1 }, { f: 6, b: 3, count: 1 }] },
 ];
+
+const LEGACY_PACKAGE_IDS: Record<string, string> = {
+  单注体验: 'p_1',
+  标准满票: 'p_5',
+};
+
+const combinationCount = (total: number, selected: number) => {
+  if (selected < 0 || selected > total) return 0;
+  let result = 1;
+  for (let index = 1; index <= selected; index += 1) {
+    result = (result * (total - selected + index)) / index;
+  }
+  return result;
+};
+
+export function getPackageStandardLineCount(pkg: PackageDef) {
+  return pkg.configs.reduce(
+    (sum, config) => sum + combinationCount(config.f, 5) * combinationCount(config.b, 2) * config.count,
+    0,
+  );
+}
+
+export function getPackagePurchaseOptions(pkg: PackageDef): PurchaseOption[] {
+  const basic: PurchaseOption = {
+    id: 'basic',
+    label: '普通',
+    packageName: pkg.name,
+    price: pkg.price,
+    additional: false,
+  };
+  if (pkg.id !== 'p_1' && pkg.id !== 'p_5') return [basic];
+
+  return [
+    basic,
+    {
+      id: 'additional',
+      label: '追加',
+      packageName: `${pkg.name}·追加`,
+      price: pkg.price + getPackageStandardLineCount(pkg),
+      additional: true,
+    },
+  ];
+}
+
+export function findPackageByStoredValue(packageId?: string, packageName?: string) {
+  if (packageId) {
+    const byId = PACKAGES.find(pkg => pkg.id === packageId);
+    if (byId) return byId;
+  }
+  if (!packageName) return undefined;
+  const normalizedName = packageName.replace(/·?追加$/, '');
+  const legacyId = LEGACY_PACKAGE_IDS[normalizedName];
+  return PACKAGES.find(pkg => pkg.id === legacyId || pkg.name === normalizedName);
+}
 
 export function getCombinations(arr: number[], k: number): number[][] {
   if (k === 0) return [[]];
@@ -74,12 +135,17 @@ export const parseHistoryRecord = (rec: Pick<HistoryLikeRecord, 'front'>): DrawS
   return [];
 };
 
-export const getDynamicPrizeStr = (pLevel: number, poolBalanceAfterdraw: string | undefined) => {
+export const getHistoryPreviewDraws = (draws: DrawSet[], expanded: boolean, previewCount = 3) => {
+  if (expanded) return draws;
+  return draws.slice(0, previewCount);
+};
+
+export const getDynamicPrizeStr = (pLevel: number, poolBalanceAfterdraw: string | undefined, additional = false) => {
   const poolAmount = poolBalanceAfterdraw ? parseInt(poolBalanceAfterdraw.replace(/,/g, ''), 10) : 0;
   const isHighPool = poolAmount >= 800000000;
 
-  if (pLevel === 1) return '浮动(约1000万)';
-  if (pLevel === 2) return '浮动(约20万)';
+  if (pLevel === 1) return additional ? '浮动(追加约1800万)' : '浮动(约1000万)';
+  if (pLevel === 2) return additional ? '浮动(追加约36万)' : '浮动(约20万)';
   if (pLevel === 3) return isHighPool ? '6,666元' : '5,000元';
   if (pLevel === 4) return isHighPool ? '380元' : '300元';
   if (pLevel === 5) return isHighPool ? '200元' : '150元';
@@ -88,12 +154,12 @@ export const getDynamicPrizeStr = (pLevel: number, poolBalanceAfterdraw: string 
   return '-';
 };
 
-export const getDynamicPrizeNum = (pLevel: number, poolBalanceAfterdraw: string | undefined) => {
+export const getDynamicPrizeNum = (pLevel: number, poolBalanceAfterdraw: string | undefined, additional = false) => {
   const poolAmount = poolBalanceAfterdraw ? parseInt(poolBalanceAfterdraw.replace(/,/g, ''), 10) : 0;
   const isHighPool = poolAmount >= 800000000;
 
-  if (pLevel === 1) return 10000000;
-  if (pLevel === 2) return 200000;
+  if (pLevel === 1) return additional ? 18000000 : 10000000;
+  if (pLevel === 2) return additional ? 360000 : 200000;
   if (pLevel === 3) return isHighPool ? 6666 : 5000;
   if (pLevel === 4) return isHighPool ? 380 : 300;
   if (pLevel === 5) return isHighPool ? 200 : 150;
@@ -109,6 +175,7 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
   try {
     meta = JSON.parse(historyRec.excluded || '{}');
   } catch (e) {}
+  const additional = meta.additional === true || String(meta.pkg || '').endsWith('追加');
   const purchaseDate = new Date(meta.purchased_at || historyRec.created_at);
 
   const drawDate = new Date(purchaseDate);
@@ -167,12 +234,12 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
 
       if (pLevel > 0) {
         hitCounts[pLevel] = (hitCounts[pLevel] || 0) + 1;
-        lineTotalPrizeNum += getDynamicPrizeNum(pLevel, effectivePoolBalance);
+        lineTotalPrizeNum += getDynamicPrizeNum(pLevel, effectivePoolBalance, additional);
         if (pLevel < highestPrize) highestPrize = pLevel;
         winningSubTickets.push({
           subId: cIdx + 1,
           pLevel,
-          amount: getDynamicPrizeStr(pLevel, effectivePoolBalance),
+          amount: getDynamicPrizeStr(pLevel, effectivePoolBalance, additional),
           fHits,
           bHits,
           frontStr: cmb.front.map(n => formatNumber(n)).join(' '),
@@ -212,5 +279,6 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
     bestNoPrizeInfo: winningLines.length === 0 ? bestNoPrizeInfo : null,
     bestNoPrizeComboNum,
     totalLines: overallLines,
+    additional,
   };
 };
