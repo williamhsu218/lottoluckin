@@ -5,6 +5,7 @@ import {
   isCalendarDateInRange,
   parseCalendarDate,
   shiftCalendarMonth,
+  shiftCalendarYear,
 } from './calendar';
 
 describe('backtest calendar helpers', () => {
@@ -19,6 +20,11 @@ describe('backtest calendar helpers', () => {
   it('shifts months without leaking the selected day', () => {
     const shifted = shiftCalendarMonth(parseCalendarDate('2024-01-31')!, 1);
     expect(formatCalendarDate(shifted)).toBe('2024-02-01');
+  });
+
+  it('shifts whole years while preserving the visible month', () => {
+    const shifted = shiftCalendarYear(parseCalendarDate('2024-02-29')!, 1);
+    expect(formatCalendarDate(shifted)).toBe('2025-02-01');
   });
 
   it('validates exact calendar dates and inclusive bounds', () => {

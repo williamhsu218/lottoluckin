@@ -11,4 +11,9 @@ data
 .DS_Store
 
 releases
+backups
+*.md
+.gemini
+.system_generated
+scratch
 **/._*

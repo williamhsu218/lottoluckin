@@ -5,10 +5,11 @@ import {
   expandDraw,
   findPackageByStoredValue,
   getCombinations,
-  getDynamicPrizeNum,
-  getDynamicPrizeStr,
+  
+  
   getHistoryPreviewDraws,
   getPackagePurchaseOptions,
+  getPackageStandardLineCount,
   getPrizeLevel,
   parseHistoryRecord,
 } from './lottery';
@@ -71,14 +72,6 @@ describe('lottery rule helpers', () => {
     expect(getHistoryPreviewDraws(draws, true)).toEqual(draws);
   });
 
-  it('uses high-pool fixed prize amounts when pool is at least 800 million', () => {
-    expect(getDynamicPrizeStr(3, '800000000')).toBe('6,666元');
-    expect(getDynamicPrizeNum(3, '800000000')).toBe(6666);
-    expect(getDynamicPrizeStr(6, '799999999')).toBe('15元');
-    expect(getDynamicPrizeNum(6, '799999999')).toBe(15);
-    expect(getDynamicPrizeStr(1, '900000000')).toBe('浮动(约1000万)');
-  });
-
   it('prices standard basic and additional purchase options using official per-line fees', () => {
     expect(getPackagePurchaseOptions(PACKAGES[0])).toEqual([
       { id: 'basic', label: '普通', packageName: '标准1注', price: 2, additional: false },
@@ -92,11 +85,14 @@ describe('lottery rule helpers', () => {
     expect(findPackageByStoredValue(undefined, '标准满票')?.id).toBe('p_5');
   });
 
-  it('adds 80% to floating prizes only for additional bets', () => {
-    expect(getDynamicPrizeNum(1, '900000000', true)).toBe(18000000);
-    expect(getDynamicPrizeNum(2, '900000000', true)).toBe(360000);
-    expect(getDynamicPrizeNum(3, '900000000', true)).toBe(6666);
-    expect(getDynamicPrizeStr(1, '900000000', true)).toContain('追加');
+  it.each([
+    ['p_18', 9, 18, 27], ['p_28', 14, 28, 42], ['p_36', 18, 36, 54],
+    ['p_58', 29, 58, 87], ['p_66', 33, 66, 99], ['p_88', 44, 88, 132],
+  ] as const)('matches official basic and additional amounts for %s', (id, lines, basic, additional) => {
+    const pkg = PACKAGES.find(item => item.id === id)!;
+    expect(getPackageStandardLineCount(pkg)).toBe(lines);
+    expect(getPackagePurchaseOptions(pkg).map(option => option.price)).toEqual([basic, additional]);
+    expect(findPackageByStoredValue(undefined, `${pkg.name}·追加`)?.id).toBe(id);
   });
 
   it('checks a standard winning ticket against the next available draw', () => {
@@ -122,10 +118,10 @@ describe('lottery rule helpers', () => {
     expect(result?.drawNum).toBe('26047');
     expect(result?.winningLines).toHaveLength(1);
     expect(result?.winningLines[0].highestPrize).toBe(1);
-    expect(result?.winningLines[0].hasFloating).toBe(1);
+    expect(result?.winningLines[0].hasFloating).toBe(true);
   });
 
-  it('applies the additional floating-prize estimate to a purchased record', () => {
+  it('leaves unannounced floating prizes incomplete for an additional purchase', () => {
     const result = checkHits({
       front: JSON.stringify([{ front: [1, 2, 3, 4, 5], back: [1, 2] }]),
       excluded: JSON.stringify({ additional: true }),
@@ -138,7 +134,7 @@ describe('lottery rule helpers', () => {
     }]);
 
     expect(result?.additional).toBe(true);
-    expect(result?.winningLines[0].totalPrizeNum).toBe(18000000);
+    expect(result?.winningLines[0].totalPrizeNum).toBeNull();
   });
 
   it('moves purchases at or after 21:00 to the next draw date', () => {
@@ -158,6 +154,28 @@ describe('lottery rule helpers', () => {
         lotteryDrawResult: '01 02 03 04 05 01 02',
         lotteryDrawTime: '2026-06-13',
         poolBalanceAfterdraw: '900000000',
+      },
+    ]);
+
+    expect(result?.drawNum).toBe('26048');
+    expect(result?.winningLines[0].highestPrize).toBe(1);
+  });
+
+  it('uses the persisted target issue instead of re-inferring it from purchase time', () => {
+    const result = checkHits({
+      front: JSON.stringify([{ front: [9, 10, 11, 12, 13], back: [3, 4] }]),
+      excluded: JSON.stringify({ target_draw_num: '26048' }),
+      created_at: '2026-06-13T10:00:00.000Z',
+    }, [
+      {
+        lotteryDrawNum: '26048',
+        lotteryDrawResult: '09 10 11 12 13 03 04',
+        lotteryDrawTime: '2026-06-16',
+      },
+      {
+        lotteryDrawNum: '26047',
+        lotteryDrawResult: '01 02 03 04 05 01 02',
+        lotteryDrawTime: '2026-06-13',
       },
     ]);
 

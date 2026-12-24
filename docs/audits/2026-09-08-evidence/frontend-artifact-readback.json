@@ -1,0 +1,87 @@
+{
+  "remote": [
+    {
+      "file": "CustomBacktestPage-DId32mAN.js",
+      "sha256": "e2bed00f8b4030434049f9a63cc1e8cd207cba0b5d487ba4f4ca461e8005340c",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "CustomPurchaseDialog-CEGqFkI_.js",
+      "sha256": "644d444b5e6b85086ed1bab7f5e94131eb727896d6118460dc6afa3ed79e82f0",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "NoticeDialog-BNOvTqnU.js",
+      "sha256": "42408536d3d7ac41c7ceaee405ffb11f12a7b12d38682a670f7179227ca74222",
+      "sharedDistMatchesProduction": true
+    },
+    {
+      "file": "SettingsPage-D4N2zkmA.js",
+      "sha256": "ed9614c1989f0e92af0cbfddba6876aea0869ee20c1837912433adb44f4a37a0",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "TrendAnalysisPage-D7CyhaMR.js",
+      "sha256": "60f2fbc91ea580d415e78727df8f625fa8ae9a609533b0ea9fb94a963a7c1196",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "index-CXpEr46L.js",
+      "sha256": "6d73707cb403e0a6d516a9d459417a89a459a58f6e903c34e011ef2c25359f5c",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "index-DvLq7v0b.css",
+      "sha256": "9f009174c45a2dabc072d458bffa0501d565536af5f4848f7aa49a41edc61e90",
+      "sharedDistMatchesProduction": false
+    },
+    {
+      "file": "jsx-runtime-DUAcabCT.js",
+      "sha256": "afa9863e5c6f7611685a66c3ed93ea9226a1af161256ae0e9339e1524204ee53",
+      "sharedDistMatchesProduction": true
+    },
+    {
+      "file": "target-0-wjYHS7.js",
+      "sha256": "ad849c59d60146431c0783d121003140bbc0f6e6b923f95dc41fda0b26e09f9f",
+      "sharedDistMatchesProduction": false
+    }
+  ],
+  "checks": [
+    {
+      "file": "CustomBacktestPage-DId32mAN.js",
+      "rebuildMatch": false
+    },
+    {
+      "file": "CustomPurchaseDialog-CEGqFkI_.js",
+      "rebuildMatch": false
+    },
+    {
+      "file": "NoticeDialog-BNOvTqnU.js",
+      "rebuildMatch": true
+    },
+    {
+      "file": "SettingsPage-D4N2zkmA.js",
+      "rebuildMatch": false
+    },
+    {
+      "file": "TrendAnalysisPage-D7CyhaMR.js",
+      "rebuildMatch": false
+    },
+    {
+      "file": "index-CXpEr46L.js",
+      "rebuildMatch": false
+    },
+    {
+      "file": "index-DvLq7v0b.css",
+      "rebuildMatch": false
+    },
+    {
+      "file": "jsx-runtime-DUAcabCT.js",
+      "rebuildMatch": true
+    },
+    {
+      "file": "target-0-wjYHS7.js",
+      "rebuildMatch": false
+    }
+  ]
+}

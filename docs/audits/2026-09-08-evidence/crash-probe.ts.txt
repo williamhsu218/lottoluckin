@@ -1,0 +1,13 @@
+import { createApp } from '../src/server/app';
+// Deliberately failing synthetic data adapter; no production database connection.
+const app = await createApp({
+  adminAuth: { getSession: () => ({ username: 'audit-user', mustChangePassword: false }) } as any,
+  appSettings: {} as any,
+  localStore: { enabled: true, listHistory: async () => { throw new Error('AUDIT_SYNTHETIC_DATABASE_FAILURE'); } } as any,
+  enableStaticOrVite: false,
+});
+const server = app.listen(0, '127.0.0.1');
+await new Promise<void>(resolve => server.once('listening', resolve));
+const address = server.address() as { port: number };
+await fetch(`http://127.0.0.1:${address.port}/api/history`);
+server.close();

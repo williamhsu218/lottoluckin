@@ -119,3 +119,116 @@ create table if not exists backtest_outcomes (
 
 create index if not exists backtest_outcomes_summary_idx
   on backtest_outcomes (run_id, package_id, strategy, won_any);
+
+create table if not exists admin_users (
+  username text primary key,
+  salt text not null,
+  password_hash text not null,
+  must_change_password boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists admin_sessions (
+  token_hash text primary key,
+  username text not null references admin_users(username) on delete cascade,
+  expires_at bigint not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists admin_sessions_expires_idx
+  on admin_sessions (expires_at);
+
+create table if not exists system_settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table draw_history add column if not exists draws jsonb;
+alter table draw_history add column if not exists metadata jsonb;
+
+
+insert into schema_versions (version) values ('20260908_stable_v2_0_1') on conflict (version) do nothing;
+
+-- v2.1.0 additive only: legacy text and settlement values remain authoritative.
+alter table official_draws add column if not exists official_payload jsonb not null default '{}'::jsonb;
+create table if not exists official_sync_runs (
+  id uuid primary key default gen_random_uuid(),
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  status text not null default 'running' check (status in ('running','completed','partial','failed')),
+  progress jsonb not null default '{}'::jsonb
+);
+create index if not exists official_sync_runs_started on official_sync_runs(started_at desc);
+create table if not exists history_events (
+  id bigint generated always as identity primary key,
+  record_id uuid not null,
+  kind text not null,
+  before_value jsonb,
+  after_value jsonb,
+  occurred_at timestamptz not null default clock_timestamp()
+);
+create index if not exists history_events_record on history_events(record_id, id);
+create or replace function capture_history_event() returns trigger language plpgsql as $$
+begin
+  if TG_OP = 'UPDATE' and to_jsonb(OLD) = to_jsonb(NEW) then return NEW; end if;
+  insert into history_events(record_id, kind, before_value, after_value)
+  values (coalesce(NEW.id, OLD.id),
+    case when TG_OP = 'INSERT' then 'created' when TG_OP = 'DELETE' then 'deleted'
+      when OLD.purchased is distinct from NEW.purchased then case when NEW.purchased then 'purchased' else 'unpurchased' end
+      when OLD.excluded is distinct from NEW.excluded then 'metadata_changed'
+      when OLD.draws is distinct from NEW.draws or OLD.metadata is distinct from NEW.metadata then 'jsonb_migrated'
+      else 'updated' end,
+    case when TG_OP <> 'INSERT' then to_jsonb(OLD) else null end,
+    case when TG_OP <> 'DELETE' then to_jsonb(NEW) else null end);
+  return coalesce(NEW, OLD);
+end $$;
+drop trigger if exists draw_history_audit on draw_history;
+create trigger draw_history_audit after insert or update or delete on draw_history for each row execute function capture_history_event();
+insert into schema_versions(version) values ('20260908_trusted_v2_1_0') on conflict do nothing;
+insert into schema_versions(version) values ('20260908_experience_v2_2_0') on conflict do nothing;
+
+-- v2.3.0: bind generated and purchased portfolios to the next draw and keep
+-- probability optimization auditable without rewriting earlier history.
+alter table generation_batches add column if not exists target_draw_num text;
+alter table generation_batches add column if not exists target_draw_date date;
+create index if not exists generation_batches_target_draw_idx
+  on generation_batches (target_draw_num, created_at desc);
+create index if not exists draw_history_purchased_target_idx
+  on draw_history ((metadata->>'target_draw_num'), created_at desc)
+  where purchased = true;
+
+insert into strategy_versions (id, objective, description, trend_weight, active)
+values
+  ('random-deduplicated-v2', 'baseline', '独立均匀抽样，并对复式展开结果和同期开奖已购池去重', 0, false),
+  ('coverage-objective-v3', 'selectable', '目标期已购池去重；支持任意奖、三等奖以上和多奖并中目标；历史不参与概率加权', 0, true)
+on conflict (id) do update set
+  objective = excluded.objective,
+  description = excluded.description,
+  trend_weight = excluded.trend_weight,
+  active = excluded.active;
+
+update strategy_versions
+   set active = false
+ where id in ('coverage-any-prize-v1', 'coverage-any-prize-v2');
+
+insert into schema_versions(version) values ('20260917_probability_v2_3_0') on conflict do nothing;
+
+insert into strategy_versions (id, objective, description, trend_weight, active)
+values
+  ('iching-seeded-uniform-v1', 'baseline', '易经模式：三钱法起卦生成随机种子，号码均匀抽样并对同期已购池去重；卦象不参与加权', 0, false)
+on conflict (id) do update set
+  objective = excluded.objective,
+  description = excluded.description,
+  trend_weight = excluded.trend_weight,
+  active = excluded.active;
+
+insert into schema_versions(version) values ('20261001_iching_uniform_no_llm') on conflict do nothing;
+
+-- Additive candidate strategy registration; earlier history keeps its version.
+insert into strategy_versions (id, objective, description, trend_weight, active)
+values ('coverage-objective-v4', 'selectable', '任意奖与一至三等奖使用精确联合覆盖择优和局部改进；保留锁定号码与目标期已购池去重；历史不参与概率加权', 0, true)
+on conflict (id) do update set objective = excluded.objective,
+  description = excluded.description, trend_weight = excluded.trend_weight, active = excluded.active;
+update strategy_versions set active = false where id = 'coverage-objective-v3';
+insert into schema_versions(version) values ('20261020_exact_coverage_v2_5_0') on conflict do nothing;

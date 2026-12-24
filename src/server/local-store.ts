@@ -1,9 +1,14 @@
+import { normalizeDrawNum } from '../shared/prize-rules';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
 import type { DrawSet, LottoResult } from '../shared/lottery';
+import { resolveTargetDrawContext, type TargetDrawContext } from '../shared/target-draw';
+import { backupDigest, classifyBackup, validateHistoryBackup, type BackupRecord } from './history-backup';
+import { HttpError } from './http-errors';
+import { inTransaction } from './persistence';
 
-type HistoryInput = {
+export type HistoryInput = {
   id?: string;
   userId?: string | null;
   front: string;
@@ -12,9 +17,11 @@ type HistoryInput = {
   purchased?: boolean;
   createdAt?: string;
   sourceSystem?: string;
+  draws?: any;
+  metadata?: any;
 };
 
-type GenerationInput = {
+export type GenerationInput = {
   historyRecordId?: string | null;
   packageId: string;
   mode: string;
@@ -23,24 +30,56 @@ type GenerationInput = {
   sourceDetail?: string | null;
   historyCutoffDrawNum?: string | null;
   historySampleSize?: number;
+  targetDrawNum?: string | null;
+  targetDrawDate?: string | null;
   draws: DrawSet[];
   diagnostics?: Record<string, unknown>;
 };
 
-function mapHistoryRow(row: any) {
+function extractJsonbPayloads(input: HistoryInput) {
+  let drawsJson = input.draws ? JSON.stringify(input.draws) : null;
+  if (!drawsJson && input.front) {
+    try {
+      const parsed = JSON.parse(input.front);
+      if (Array.isArray(parsed)) drawsJson = JSON.stringify(parsed);
+    } catch {
+      // not a JSON array
+    }
+  }
+
+  let metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+  if (!metadataJson && input.excluded) {
+    try {
+      const parsed = JSON.parse(input.excluded);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        metadataJson = JSON.stringify(parsed);
+      }
+    } catch {
+      // not a JSON object
+    }
+  }
+
+  return { drawsJson, metadataJson };
+}
+
+function mapHistoryRow(row: any): BackupRecord {
   return {
     id: row.id,
-    user_id: row.source_user_id,
+    user_id: row.source_user_id ?? null,
+    source_system: row.source_system,
     front: row.front,
     back: row.back,
     excluded: row.excluded,
     purchased: row.purchased,
     created_at: new Date(row.created_at).toISOString(),
+    draws: row.draws ?? null,
+    metadata: row.metadata ?? null,
   };
 }
 
 function mapOfficialRow(row: any): LottoResult {
   return {
+    ...(row.official_payload || {}),
     lotteryDrawNum: row.lottery_draw_num,
     lotteryDrawResult: row.lottery_draw_result,
     lotteryDrawTime: row.lottery_draw_time,
@@ -56,7 +95,9 @@ export function createLocalStore({
   schemaFile?: string;
 } = {}) {
   const enabled = Boolean(databaseUrl);
-  const pool = enabled ? new Pool({ connectionString: databaseUrl, max: 8 }) : null;
+  const pool = enabled ? new Pool({ connectionString: databaseUrl, max: 8, connectionTimeoutMillis: 5000, statement_timeout: 30000 }) : null;
+
+  pool?.on('error', () => console.error('PostgreSQL idle connection unavailable'));
 
   function requirePool() {
     if (!pool) throw new Error('Local PostgreSQL is not configured');
@@ -66,25 +107,15 @@ export function createLocalStore({
   async function initialize() {
     if (!pool) return false;
     const schema = await readFile(schemaFile, 'utf8');
-    await pool.query(schema);
+    await inTransaction(pool, async client => {
+      await client.query('select pg_advisory_xact_lock(2102026)');
+      await client.query(schema);
+    });
     await pool.query('select 1 as ok');
     return true;
   }
 
-  async function withTransaction<T>(callback: (client: PoolClient) => Promise<T>) {
-    const client = await requirePool().connect();
-    try {
-      await client.query('begin');
-      const result = await callback(client);
-      await client.query('commit');
-      return result;
-    } catch (error) {
-      await client.query('rollback');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
+  const withTransaction = <T>(callback: Parameters<typeof inTransaction<T>>[1]) => inTransaction(requirePool(), callback);
 
   async function status() {
     if (!pool) return { enabled: false, ready: false };
@@ -98,7 +129,7 @@ export function createLocalStore({
       `);
       return { enabled: true, ready: true, ...rows[0] };
     } catch (error: any) {
-      return { enabled: true, ready: false, error: error?.message || 'PostgreSQL unavailable' };
+      return { enabled: true, ready: false, error: '本地数据库暂时不可用' };
     }
   }
 
@@ -107,7 +138,7 @@ export function createLocalStore({
     const safeOffset = Math.max(Number(offset) || 0, 0);
     const [records, count] = await Promise.all([
       requirePool().query(
-        `select id, source_user_id, front, back, excluded, purchased, created_at
+        `select id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata
            from draw_history
           order by created_at desc, id desc
           limit $1 offset $2`,
@@ -122,23 +153,16 @@ export function createLocalStore({
     };
   }
 
-  async function insertHistory(input: HistoryInput) {
-    const { rows } = await requirePool().query(
+  async function insertHistory(input: HistoryInput, connection: Pool | PoolClient = requirePool()) {
+    const { drawsJson, metadataJson } = extractJsonbPayloads(input);
+    const { rows } = await connection.query(
       `insert into draw_history
-        (id, source_user_id, front, back, excluded, purchased, created_at, imported_at, source_system)
+        (id, source_user_id, front, back, excluded, purchased, created_at, imported_at, source_system, draws, metadata)
        values
         (coalesce($1::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5, $6, coalesce($7::timestamptz, now()),
-         case when $8 = 'local' then null else now() end, $8)
-       on conflict (id) do update set
-         source_user_id = excluded.source_user_id,
-         front = excluded.front,
-         back = excluded.back,
-         excluded = excluded.excluded,
-         purchased = excluded.purchased,
-         created_at = excluded.created_at,
-         imported_at = excluded.imported_at,
-         source_system = excluded.source_system
-       returning id, source_user_id, front, back, excluded, purchased, created_at`,
+         case when $8 = 'local' then null else now() end, $8, $9::jsonb, $10::jsonb)
+       on conflict (id) do nothing
+       returning id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata`,
       [
         input.id || null,
         input.userId || null,
@@ -148,19 +172,35 @@ export function createLocalStore({
         input.purchased === true,
         input.createdAt || null,
         input.sourceSystem || 'local',
+        drawsJson,
+        metadataJson,
       ],
     );
+    if (!rows[0]) throw new HttpError(409, '记录 ID 已存在，已有票面未被修改');
     return mapHistoryRow(rows[0]);
   }
 
-  async function updateHistory(id: string, input: { purchased?: boolean; excluded?: string }) {
+  async function updateHistory(id: string, input: { purchased?: boolean; excluded?: string; metadata?: any }) {
+    let metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+    if (!metadataJson && input.excluded) {
+      try {
+        const parsed = JSON.parse(input.excluded);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          metadataJson = JSON.stringify(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     const { rows } = await requirePool().query(
       `update draw_history
           set purchased = coalesce($2::boolean, purchased),
-              excluded = coalesce($3::text, excluded)
+              excluded = coalesce($3::text, excluded),
+              metadata = coalesce($4::jsonb, metadata)
         where id = $1::uuid
-        returning id, source_user_id, front, back, excluded, purchased, created_at`,
-      [id, typeof input.purchased === 'boolean' ? input.purchased : null, input.excluded ?? null],
+        returning id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata`,
+      [id, typeof input.purchased === 'boolean' ? input.purchased : null, input.excluded ?? null, metadataJson],
     );
     return rows[0] ? mapHistoryRow(rows[0]) : null;
   }
@@ -178,20 +218,29 @@ export function createLocalStore({
         if (!result?.lotteryDrawNum || !result?.lotteryDrawResult || !result?.lotteryDrawTime) continue;
         const query = await client.query(
           `insert into official_draws
-            (lottery_draw_num, lottery_draw_result, lottery_draw_time, pool_balance_after_draw, source)
-           values ($1, $2, $3, $4, $5)
+            (lottery_draw_num, lottery_draw_result, lottery_draw_time, pool_balance_after_draw, source, official_payload)
+           values ($1, $2, $3, $4, $5, $6::jsonb)
            on conflict (lottery_draw_num) do update set
-             lottery_draw_result = excluded.lottery_draw_result,
-             lottery_draw_time = excluded.lottery_draw_time,
-             pool_balance_after_draw = coalesce(excluded.pool_balance_after_draw, official_draws.pool_balance_after_draw),
-             source = excluded.source,
-             updated_at = now()`,
+             pool_balance_after_draw = case
+               when excluded.official_payload->'provenance'->>'provider' = 'sporttery'
+                 then coalesce(excluded.pool_balance_after_draw, official_draws.pool_balance_after_draw)
+               when official_draws.official_payload->'provenance'->>'provider' = 'sporttery'
+                 and nullif(official_draws.official_payload->>'poolBalanceAfterdraw', '') is not null
+                 then official_draws.official_payload->>'poolBalanceAfterdraw'
+               else coalesce(excluded.pool_balance_after_draw, official_draws.pool_balance_after_draw) end,
+             official_payload = case when excluded.official_payload->'provenance'->>'provider' = 'sporttery'
+               then official_draws.official_payload || excluded.official_payload else official_draws.official_payload end,
+             source = case when excluded.official_payload->'provenance'->>'provider' = 'sporttery' then excluded.source else official_draws.source end,
+             updated_at = now()
+           where official_draws.lottery_draw_result = excluded.lottery_draw_result
+             and left(official_draws.lottery_draw_time, 10) = left(excluded.lottery_draw_time, 10)`,
           [
-            String(result.lotteryDrawNum),
+            normalizeDrawNum(result.lotteryDrawNum) || String(result.lotteryDrawNum),
             String(result.lotteryDrawResult),
             String(result.lotteryDrawTime),
             result.poolBalanceAfterdraw ? String(result.poolBalanceAfterdraw) : null,
             source,
+            JSON.stringify(result),
           ],
         );
         affected += query.rowCount || 0;
@@ -203,7 +252,7 @@ export function createLocalStore({
   async function listOfficialDraws(limit = 1000) {
     const safeLimit = Math.min(Math.max(Number(limit) || 1000, 1), 5000);
     const { rows } = await requirePool().query(
-      `select lottery_draw_num, lottery_draw_result, lottery_draw_time, pool_balance_after_draw
+      `select lottery_draw_num, lottery_draw_result, lottery_draw_time, pool_balance_after_draw, official_payload
          from official_draws
         order by lottery_draw_num desc
         limit $1`,
@@ -212,12 +261,12 @@ export function createLocalStore({
     return rows.map(mapOfficialRow);
   }
 
-  async function insertGeneration(input: GenerationInput) {
-    const { rows } = await requirePool().query(
+  async function insertGeneration(input: GenerationInput, connection: Pool | PoolClient = requirePool()) {
+    const { rows } = await connection.query(
       `insert into generation_batches
         (history_record_id, package_id, mode, strategy_version, source, source_detail,
-         history_cutoff_draw_num, history_sample_size, draws, diagnostics)
-       values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+         history_cutoff_draw_num, history_sample_size, target_draw_num, target_draw_date, draws, diagnostics)
+       values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11::jsonb, $12::jsonb)
        returning id, created_at`,
       [
         input.historyRecordId || null,
@@ -228,11 +277,21 @@ export function createLocalStore({
         input.sourceDetail || null,
         input.historyCutoffDrawNum || null,
         input.historySampleSize || 0,
+        input.targetDrawNum || null,
+        input.targetDrawDate || null,
         JSON.stringify(input.draws),
         JSON.stringify(input.diagnostics || {}),
       ],
     );
     return rows[0];
+  }
+
+  async function saveTicket(input: HistoryInput, generation?: Omit<GenerationInput, 'historyRecordId'>) {
+    return withTransaction(async client => {
+      const record = await insertHistory(input, client);
+      if (generation) await insertGeneration({ ...generation, historyRecordId: record.id }, client);
+      return record;
+    });
   }
 
   async function recentGenerationDraws(packageId: string, limit = 20) {
@@ -247,6 +306,55 @@ export function createLocalStore({
     return rows.flatMap(row => Array.isArray(row.draws) ? row.draws : []);
   }
 
+  async function getTargetDrawContext(): Promise<TargetDrawContext | null> {
+    const { rows } = await requirePool().query(
+      `select lottery_draw_num, lottery_draw_time
+         from official_draws
+        order by lottery_draw_num desc
+        limit 1`,
+    );
+    if (!rows[0]) return null;
+    return resolveTargetDrawContext(rows[0].lottery_draw_num, rows[0].lottery_draw_time);
+  }
+
+  async function purchasedDrawsForTarget(context: TargetDrawContext): Promise<DrawSet[]> {
+    const { rows } = await requirePool().query(
+      `select front, draws, metadata, created_at
+         from draw_history
+        where purchased = true
+        order by created_at asc, id asc`,
+    );
+    const latestCutoff = Date.parse(`${context.latestDrawDate}T13:00:00.000Z`);
+    return rows.flatMap(row => {
+      const metadata = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+        ? row.metadata
+        : {};
+      const storedTarget = typeof metadata.target_draw_num === 'string' ? metadata.target_draw_num : '';
+      if (storedTarget && storedTarget !== context.targetDrawNum) return [];
+      if (!storedTarget) {
+        const purchasedAt = Date.parse(String(metadata.purchased_at || row.created_at || ''));
+        if (!Number.isFinite(purchasedAt) || purchasedAt <= latestCutoff) return [];
+      }
+      let parsed = row.draws;
+      if (!Array.isArray(parsed)) {
+        try { parsed = JSON.parse(row.front); } catch { return []; }
+      }
+      if (!Array.isArray(parsed)) return [];
+      return parsed.flatMap((draw: any) => {
+        if (!draw || !Array.isArray(draw.front) || !Array.isArray(draw.back)) return [];
+        const front = draw.front.map(Number).sort((a: number, b: number) => a - b);
+        const back = draw.back.map(Number).sort((a: number, b: number) => a - b);
+        if (
+          front.length < 5 || back.length < 2 ||
+          new Set(front).size !== front.length || new Set(back).size !== back.length ||
+          front.some((number: number) => !Number.isInteger(number) || number < 1 || number > 35) ||
+          back.some((number: number) => !Number.isInteger(number) || number < 1 || number > 12)
+        ) return [];
+        return [{ front, back }];
+      });
+    });
+  }
+
   async function latestBacktestSummary() {
     const { rows } = await requirePool().query(
       `select id, strategy_version, target_periods, history_window, completed_at, summary
@@ -258,6 +366,86 @@ export function createLocalStore({
     return rows[0] || null;
   }
 
+  async function exportAllHistory() {
+    const { rows } = await requirePool().query(
+      `select id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata
+         from draw_history
+        order by created_at desc, id desc`,
+    );
+    return rows.map(mapHistoryRow);
+  }
+
+  async function previewHistoryImport(payload: unknown) {
+    const validation = validateHistoryBackup(payload);
+    const existing = await exportAllHistory();
+    return { valid: validation.invalid.length === 0, total: validation.total,
+      invalid: validation.invalid, ...classifyBackup(validation.records, existing) };
+  }
+
+  async function importHistoryBatch(payload: unknown) {
+    const validation = validateHistoryBackup(payload);
+    if (validation.invalid.length) throw new HttpError(400, `备份校验失败：第 ${validation.invalid[0].row} 条${validation.invalid[0].reason}。未导入任何记录。`);
+    return withTransaction(async client => {
+      // Keep classification and insertion in one transaction; existing history is immutable here.
+      await client.query('lock table draw_history in share row exclusive mode');
+      const existing = await client.query('select id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata from draw_history');
+      const summary = classifyBackup(validation.records, existing.rows.map(mapHistoryRow));
+      let inserted = 0;
+      for (const rec of validation.records) {
+        const result = await client.query(`insert into draw_history
+          (id, source_user_id, front, back, excluded, purchased, created_at, imported_at, source_system, draws, metadata)
+          values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::timestamptz, now(), $8, $9::jsonb, $10::jsonb)
+          on conflict (id) do nothing`,
+          [rec.id, rec.user_id, rec.front, rec.back, rec.excluded, rec.purchased, rec.created_at,
+            rec.source_system, rec.draws === null ? null : JSON.stringify(rec.draws), rec.metadata === null ? null : JSON.stringify(rec.metadata)]);
+        inserted += result.rowCount || 0;
+      }
+      const readback = await client.query('select id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata from draw_history where id = any($1::uuid[])', [validation.records.map(r => r.id)]);
+      const sourceDigest = backupDigest(validation.records), localDigest = backupDigest(readback.rows.map(mapHistoryRow));
+      await client.query(`insert into migration_audits (source_system, table_name, source_count, local_count, source_digest, local_digest, verified, details)
+        values ('backup_import_v2', 'draw_history', $1, $2, $3, $4, $5, $6::jsonb)`,
+        [validation.total, readback.rows.length, sourceDigest, localDigest, sourceDigest === localDigest, JSON.stringify({ ...summary, inserted, policy: 'preserve_existing' })]);
+      return { inserted, duplicates: summary.duplicates, conflicts: summary.conflicts, sourceDigest, localDigest };
+    });
+  }
+
+  async function getDatabaseStats() {
+    if (!pool) return { enabled: false, ready: false };
+    try {
+      const [countRes, officialRangeRes, purchasedRes] = await Promise.all([
+        pool.query(`
+          select
+            (select count(*)::int from draw_history) as history_count,
+            (select count(*)::int from official_draws) as official_count,
+            (select count(*)::int from generation_batches) as generation_count,
+            (select count(*)::int from backtest_runs where status = 'completed') as backtest_count
+        `),
+        pool.query(`
+          select
+            max(lottery_draw_num) as latest_draw_num,
+            min(lottery_draw_num) as oldest_draw_num,
+            max(lottery_draw_time) as latest_draw_time,
+            min(lottery_draw_time) as oldest_draw_time
+          from official_draws
+        `),
+        pool.query(`
+          select count(*)::int as purchased_count
+          from draw_history
+          where purchased = true
+        `),
+      ]);
+      return {
+        enabled: true,
+        ready: true,
+        ...countRes.rows[0],
+        ...officialRangeRes.rows[0],
+        ...purchasedRes.rows[0],
+      };
+    } catch (error: any) {
+      return { enabled: true, ready: false, error: '本地数据库暂时不可用' };
+    }
+  }
+
   async function close() {
     if (pool) await pool.end();
   }
@@ -267,15 +455,24 @@ export function createLocalStore({
     pool,
     initialize,
     status,
+    getDatabaseStats,
     listHistory,
+    exportAllHistory,
+    importHistoryBatch,
+    previewHistoryImport,
     insertHistory,
+    saveTicket,
     updateHistory,
     deleteHistory,
     upsertOfficialDraws,
     listOfficialDraws,
     insertGeneration,
     recentGenerationDraws,
+    getTargetDrawContext,
+    purchasedDrawsForTarget,
     latestBacktestSummary,
     close,
   };
 }
+
+export type LocalStore = ReturnType<typeof createLocalStore>;

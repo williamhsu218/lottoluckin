@@ -1,5 +1,5 @@
+import { ruleForDraw, quotePrize, type PrizeMode, type PrizeSource } from './prize-rules';
 import {
-  getDynamicPrizeNum,
   getPrizeLevel,
   type DrawSet,
   type LottoResult,
@@ -8,10 +8,25 @@ import {
 export type CustomBacktestOutcome = {
   drawNum: string;
   drawTime: string;
+  officialFront: number[];
+  officialBack: number[];
   bestLevel: number;
   winningLines: number;
   estimatedPrize: number;
+  unknownPrizeCount: number;
+  ruleIds: string[];
+  prizeSources: PrizeSource[];
   levelCounts: Record<number, number>;
+  winningTicketLines: CustomBacktestWinningLine[];
+};
+
+export type CustomBacktestWinningLine = {
+  lineNumber: number;
+  ticketFront: number[];
+  ticketBack: number[];
+  frontHits: number[];
+  backHits: number[];
+  prizeLevel: number;
 };
 
 export type CustomBacktestHit = {
@@ -21,6 +36,9 @@ export type CustomBacktestHit = {
   waitPeriods: number;
   waitDays: number;
   prizeLevel: number;
+  officialFront: number[];
+  officialBack: number[];
+  winningTicketLines: CustomBacktestWinningLine[];
 };
 
 export type CustomBacktestSummary = {
@@ -33,6 +51,9 @@ export type CustomBacktestSummary = {
   costPerPeriod: number;
   totalCost: number;
   estimatedPrize: number;
+  unknownPrizeCount: number;
+  ruleIds: string[];
+  prizeSources: PrizeSource[];
   net: number;
   winningPeriodCount: number;
   winRate: number;
@@ -43,6 +64,18 @@ export type CustomBacktestSummary = {
   firstMajor: CustomBacktestHit | null;
   levelCounts: Record<number, number>;
   outcomes: CustomBacktestOutcome[];
+};
+
+export type BacktestDateBounds = {
+  startDate: string;
+  endDate: string;
+};
+
+export type GeneratedBacktestAvailability = {
+  status: 'ready' | 'pending' | 'unavailable';
+  purchaseDate: string;
+  dataStartDate: string | null;
+  dataEndDate: string | null;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -77,6 +110,15 @@ function combinationCount(total: number, selected: number) {
 function intersectCount(selected: number[], actual: number[]) {
   const actualSet = new Set(actual);
   return selected.reduce((count, number) => count + (actualSet.has(number) ? 1 : 0), 0);
+}
+
+function getSelectionHits(draw: DrawSet, actual: { front: number[]; back: number[] }) {
+  const frontSet = new Set(actual.front);
+  const backSet = new Set(actual.back);
+  return {
+    frontHits: draw.front.filter(number => frontSet.has(number)),
+    backHits: draw.back.filter(number => backSet.has(number)),
+  };
 }
 
 function parseOfficialDraw(result: LottoResult) {
@@ -140,12 +182,34 @@ function resolveStart(officialDraws: OfficialBacktestDraw[], purchaseDate: strin
   };
 }
 
-export function getBacktestDateBounds(results: LottoResult[]) {
+export function getBacktestDateBounds(results: LottoResult[]): BacktestDateBounds | null {
   const officialDraws = normalizeOfficialDraws(results);
   if (officialDraws.length === 0) return null;
   return {
     startDate: officialDraws[0].drawDate,
     endDate: officialDraws[officialDraws.length - 1].drawDate,
+  };
+}
+
+export function getGeneratedBacktestAvailability(
+  purchaseDate: string,
+  bounds: BacktestDateBounds | null,
+): GeneratedBacktestAvailability {
+  const normalizedPurchaseDate = normalizeCalendarDate(purchaseDate, true) || '';
+  if (!normalizedPurchaseDate || !bounds) {
+    return {
+      status: 'unavailable',
+      purchaseDate: normalizedPurchaseDate,
+      dataStartDate: bounds?.startDate || null,
+      dataEndDate: bounds?.endDate || null,
+    };
+  }
+
+  return {
+    status: normalizedPurchaseDate > bounds.endDate ? 'pending' : 'ready',
+    purchaseDate: normalizedPurchaseDate,
+    dataStartDate: bounds.startDate,
+    dataEndDate: bounds.endDate,
   };
 }
 
@@ -179,7 +243,7 @@ export function getPortfolioLineCount(draws: DrawSet[]) {
   );
 }
 
-function evaluateSelection(draw: DrawSet, actual: { front: number[]; back: number[] }) {
+function evaluateSelection(draw: DrawSet, actual: { front: number[]; back: number[] }, drawNum: string) {
   const frontHits = intersectCount(draw.front, actual.front);
   const backHits = intersectCount(draw.back, actual.back);
   const frontMisses = draw.front.length - frontHits;
@@ -194,7 +258,7 @@ function evaluateSelection(draw: DrawSet, actual: { front: number[]; back: numbe
       const backWays = combinationCount(backHits, selectedBackHits)
         * combinationCount(backMisses, 2 - selectedBackHits);
       if (backWays === 0) continue;
-      const level = getPrizeLevel(selectedFrontHits, selectedBackHits);
+      const level = getPrizeLevel(selectedFrontHits, selectedBackHits, drawNum);
       if (level > 0) levelCounts[level] = (levelCounts[level] || 0) + frontWays * backWays;
     }
   }
@@ -216,6 +280,9 @@ function toHit(outcome: CustomBacktestOutcome, index: number, startTime: string)
     waitPeriods: index,
     waitDays: daysBetween(startTime, outcome.drawTime),
     prizeLevel: outcome.bestLevel,
+    officialFront: outcome.officialFront,
+    officialBack: outcome.officialBack,
+    winningTicketLines: outcome.winningTicketLines,
   };
 }
 
@@ -225,12 +292,14 @@ export function runCustomBacktest({
   purchaseDate,
   additional = false,
   majorPrizeMaxLevel = 2,
+  ruleMode = 'historical',
 }: {
   draws: DrawSet[];
   results: LottoResult[];
   purchaseDate: string;
   additional?: boolean;
   majorPrizeMaxLevel?: number;
+  ruleMode?: PrizeMode;
 }): CustomBacktestSummary {
   if (!Array.isArray(draws) || draws.length === 0) throw new Error('请至少输入一组购买号码');
   draws.forEach(draw => {
@@ -249,7 +318,7 @@ export function runCustomBacktest({
   const outcomes = testedDraws.map((actual, index): CustomBacktestOutcome => {
     const outcomeCounts: Record<number, number> = {};
     draws.forEach(draw => {
-      const counts = evaluateSelection(draw, actual);
+      const counts = evaluateSelection(draw, actual, ruleMode === 'historical' ? actual.lotteryDrawNum : '26014');
       Object.entries(counts).forEach(([level, count]) => {
         const numericLevel = Number(level);
         outcomeCounts[numericLevel] = (outcomeCounts[numericLevel] || 0) + count;
@@ -257,20 +326,46 @@ export function runCustomBacktest({
       });
     });
     const winningLevels = Object.keys(outcomeCounts).map(Number).filter(level => outcomeCounts[level] > 0);
+    const winningTicketLines = draws.flatMap((draw, lineIndex) => {
+      const drawCounts = evaluateSelection(draw, actual, ruleMode === 'historical' ? actual.lotteryDrawNum : '26014');
+      const drawWinningLevels = Object.keys(drawCounts).map(Number).filter(level => drawCounts[level] > 0);
+      if (drawWinningLevels.length === 0) return [];
+      const { frontHits, backHits } = getSelectionHits(draw, actual);
+      const bestLineLevel = Math.min(...drawWinningLevels);
+      return [{
+        lineNumber: lineIndex + 1,
+        ticketFront: draw.front,
+        ticketBack: draw.back,
+        frontHits,
+        backHits,
+        prizeLevel: bestLineLevel,
+      }];
+    });
     const previousPool = index > 0
       ? testedDraws[index - 1].poolBalanceAfterdraw
-      : officialDraws[startIndex - 1]?.poolBalanceAfterdraw || actual.poolBalanceAfterdraw;
-    const estimatedPrize = winningLevels.reduce(
-      (sum, level) => sum + getDynamicPrizeNum(level, previousPool, additional) * outcomeCounts[level],
-      0,
-    );
+      : officialDraws[startIndex - 1]?.poolBalanceAfterdraw;
+    let estimatedPrize = 0;
+    let unknownPrizeCount = 0;
+    const prizeSources = new Set<PrizeSource>();
+    winningLevels.forEach(level => {
+      const quote = quotePrize(level, actual, { previousPool, additional, mode: ruleMode });
+      prizeSources.add(quote.source);
+      if (quote.amount == null) unknownPrizeCount += outcomeCounts[level];
+      else estimatedPrize += quote.amount * outcomeCounts[level];
+    });
     return {
       drawNum: actual.lotteryDrawNum,
       drawTime: actual.lotteryDrawTime,
+      officialFront: actual.front,
+      officialBack: actual.back,
       bestLevel: winningLevels.length > 0 ? Math.min(...winningLevels) : 0,
       winningLines: winningLevels.reduce((sum, level) => sum + outcomeCounts[level], 0),
       estimatedPrize,
+      unknownPrizeCount,
+      ruleIds: [ruleForDraw(actual.lotteryDrawNum, ruleMode)?.id || 'unsupported'],
+      prizeSources: [...prizeSources],
       levelCounts: outcomeCounts,
+      winningTicketLines,
     };
   });
 
@@ -293,6 +388,9 @@ export function runCustomBacktest({
     costPerPeriod,
     totalCost: costPerPeriod * testedDraws.length,
     estimatedPrize,
+    unknownPrizeCount: outcomes.reduce((sum, outcome) => sum + outcome.unknownPrizeCount, 0),
+    ruleIds: [...new Set(outcomes.flatMap(outcome => outcome.ruleIds))],
+    prizeSources: [...new Set(outcomes.flatMap(outcome => outcome.prizeSources))],
     net: estimatedPrize - costPerPeriod * testedDraws.length,
     winningPeriodCount: winningOutcomes.length,
     winRate: winningOutcomes.length / testedDraws.length,

@@ -1,0 +1,50 @@
+{
+  "date": "2026-09-08",
+  "target": "http://192.168.14.70:3010",
+  "pages": [
+    "/",
+    "/history",
+    "/trends",
+    "/settings",
+    "/backtest"
+  ],
+  "viewportChecks": [
+    [
+      1440,
+      1000
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "trendGeneratedBatchCounts": {
+    "directOrReload": 0,
+    "afterWorkbench": 49,
+    "afterFullHistory": 244
+  },
+  "settingsMobileBackButton": {
+    "clicked": "返回工作台",
+    "before": "/settings",
+    "after": "/settings",
+    "result": "no navigation"
+  },
+  "backtest": {
+    "officialDrawsLoaded": 2920,
+    "clientSideReplayCompleted": true,
+    "replayedPeriods": 17,
+    "newHistoryOrPurchaseWrites": false,
+    "resultViewportWidth": 390,
+    "documentScrollWidthAfterResult": 438,
+    "visualClippingObserved": true
+  },
+  "historyPickerKeyboard": {
+    "ArrowDownExpanded": true,
+    "EscapeClosed": true
+  },
+  "capturedConsoleErrorsOrWarnings": [],
+  "productionSettingsChanged": false,
+  "viewportRestored": true,
+  "taskCreatedTabClosed": true,
+  "screenshots": "Inspected in current CUA conversation; viewport emulation, not a physical phone"
+}

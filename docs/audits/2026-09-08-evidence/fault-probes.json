@@ -1,0 +1,77 @@
+{
+  "authFailure": {
+    "passwordChangeReportedSuccess": true,
+    "oldSessionRevivedAfterRestart": true,
+    "oldPasswordAcceptedAfterRestart": true,
+    "newPasswordAcceptedAfterRestart": false
+  },
+  "settingsFailure": {
+    "returnedModel": "audit-new-model",
+    "modelAfterRestart": "audit-old-model"
+  },
+  "exportImport": {
+    "exportedCreatedAt": "2025-01-02T03:04:05.000Z",
+    "importCreatedAtSqlParameter": null,
+    "exportedUserIdPresent": true,
+    "importUserIdSqlParameter": null,
+    "conflictPolicyUpdatesCreatedAt": true
+  },
+  "offlineOfficialHistory": {
+    "databaseContainsDraws": 1,
+    "httpStatus": 200,
+    "returnedDraws": 0,
+    "listOfficialCalls": 0
+  },
+  "historicalPrize": {
+    "hit": "5+0",
+    "drawYear": 2025,
+    "computedOutcome": {
+      "drawNum": "25001",
+      "drawTime": "2025-01-01",
+      "officialFront": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "officialBack": [
+        1,
+        2
+      ],
+      "bestLevel": 3,
+      "winningLines": 1,
+      "estimatedPrize": 5000,
+      "levelCounts": {
+        "3": 1
+      },
+      "winningTicketLines": [
+        {
+          "lineNumber": 1,
+          "ticketFront": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "ticketBack": [
+            3,
+            4
+          ],
+          "frontHits": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "backHits": [],
+          "prizeLevel": 3
+        }
+      ]
+    },
+    "official2019RulePrize": 10000,
+    "computedPrize": 5000
+  }
+}

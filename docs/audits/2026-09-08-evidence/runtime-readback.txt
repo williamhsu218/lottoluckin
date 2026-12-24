@@ -1,0 +1,88 @@
+[
+    {
+        "Name":  "/lottoluck",
+        "ImageId":  "sha256:b749e39b44f90b01070f2c997c2dd99525715fa812ca6e79d951aabd1f74dab2",
+        "ImageTag":  "lottoluck:latest",
+        "Created":  "2026-09-05T13:01:55.126447869Z",
+        "StartedAt":  "2026-09-05T13:01:57.504160829Z",
+        "Status":  "running",
+        "Health":  "healthy",
+        "RestartCount":  0,
+        "Ports":  {
+                      "3000/tcp":  [
+                                       {
+                                           "HostIp":  "0.0.0.0",
+                                           "HostPort":  "3010"
+                                       },
+                                       {
+                                           "HostIp":  "::",
+                                           "HostPort":  "3010"
+                                       }
+                                   ]
+                  },
+        "Mounts":  [
+                       {
+                           "Type":  "bind",
+                           "Source":  "D:\\LottoLuck\\data",
+                           "Destination":  "/app/data",
+                           "RW":  true
+                       }
+                   ],
+        "User":  "node"
+    },
+    {
+        "Name":  "/lottoluck-postgres",
+        "ImageId":  "sha256:1b1689b20d16a014a3d195653381cf2caa75a41a92d93b255a9d6ea29fd353aa",
+        "ImageTag":  "postgres:18-alpine",
+        "Created":  "2026-08-22T06:31:29.331246978Z",
+        "StartedAt":  "2026-08-22T06:31:47.889352306Z",
+        "Status":  "running",
+        "Health":  "healthy",
+        "RestartCount":  0,
+        "Ports":  {
+                      "5432/tcp":  [
+                                       {
+                                           "HostIp":  "127.0.0.1",
+                                           "HostPort":  "54321"
+                                       }
+                                   ]
+                  },
+        "Mounts":  [
+                       {
+                           "Type":  "volume",
+                           "Source":  "/var/lib/docker/volumes/lottoluck_postgres18_data/_data",
+                           "Destination":  "/var/lib/postgresql",
+                           "RW":  true
+                       }
+                   ],
+        "User":  ""
+    }
+]
+{"Containers":"1","CreatedAt":"2026-09-05 21:00:22 +0800 CST","CreatedSince":"2 days ago","Digest":"\u003cnone\u003e","ID":"sha256:b749e39b44f90b01070f2c997c2dd99525715fa812ca6e79d951aabd1f74dab2","Repository":"lottoluck","SharedSize":"N/A","Size":"554MB","Tag":"latest","UniqueSize":"N/A"}
+{"Containers":"1","CreatedAt":"2026-09-05 21:00:22 +0800 CST","CreatedSince":"2 days ago","Digest":"\u003cnone\u003e","ID":"sha256:b749e39b44f90b01070f2c997c2dd99525715fa812ca6e79d951aabd1f74dab2","Repository":"lottoluck","SharedSize":"N/A","Size":"554MB","Tag":"release-20260905","UniqueSize":"N/A"}
+{"Containers":"1","CreatedAt":"2026-09-05 21:00:22 +0800 CST","CreatedSince":"2 days ago","Digest":"\u003cnone\u003e","ID":"sha256:b749e39b44f90b01070f2c997c2dd99525715fa812ca6e79d951aabd1f74dab2","Repository":"lottoluck","SharedSize":"N/A","Size":"554MB","Tag":"v2.0","UniqueSize":"N/A"}
+{"Containers":"0","CreatedAt":"2026-08-23 18:13:57 +0800 CST","CreatedSince":"2 weeks ago","Digest":"\u003cnone\u003e","ID":"sha256:3c3b1e7f25adf649b8f2e234b750313412003e54a447ce63a1a1e0d8729bd123","Repository":"lottoluck","SharedSize":"N/A","Size":"554MB","Tag":"backup-pre-phase4","UniqueSize":"N/A"}
+{"Containers":"0","CreatedAt":"2026-08-23 13:47:54 +0800 CST","CreatedSince":"2 weeks ago","Digest":"\u003cnone\u003e","ID":"sha256:7f75b550baf01cb2115b4e42cb9e60060570b99da1ff9e5a7f10debd34e9af06","Repository":"lottoluck","SharedSize":"N/A","Size":"554MB","Tag":"rollback","UniqueSize":"N/A"}
+v22.23.1
+33c7ce2ed8f5bc39d16b04321e036071da8939d2d360f60f6cefae7f6bd1d688  package.json
+950f6f2b5ef1ba90560e211e91d116f33b0965b07556dee55c93483adfdf845d  package-lock.json
+76830681ff2dfcbe54af7e254216141e5891e1cd6eb3ce2f998250ab8cfc68c2  dist/server.js
+53f83e5c670f7d25f9d8c62b7d23da58a33e18036cf6a5185cbe58bd85bd3aa9  db/schema.sql
+[
+    {
+        "Path":  "D:\\LottoLuck\\package.json",
+        "Hash":  "33C7CE2ED8F5BC39D16B04321E036071DA8939D2D360F60F6CEFAE7F6BD1D688"
+    },
+    {
+        "Path":  "D:\\LottoLuck\\package-lock.json",
+        "Hash":  "950F6F2B5EF1BA90560E211E91D116F33B0965B07556DEE55C93483ADFDF845D"
+    },
+    {
+        "Path":  "D:\\LottoLuck\\dist\\server.js",
+        "Hash":  "76830681FF2DFCBE54AF7E254216141E5891E1CD6EB3CE2F998250AB8CFC68C2"
+    },
+    {
+        "Path":  "D:\\LottoLuck\\db\\schema.sql",
+        "Hash":  "53F83E5C670F7D25F9D8C62B7D23DA58A33E18036CF6A5185CBE58BD85BD3AA9"
+    }
+]

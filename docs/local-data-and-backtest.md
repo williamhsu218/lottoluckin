@@ -7,7 +7,7 @@
 - 应用容器：`lottoluck`
 - 数据库容器：`lottoluck-postgres`（PostgreSQL 18，仅绑定远端主机 `127.0.0.1:54321`）
 - 持久卷：`lottoluck_postgres18_data`
-- 正式生成策略：`coverage-any-prize-v2`
+- 正式生成策略：`coverage-objective-v3`
 
 Supabase 仅保留为离线、只读迁移来源，不删除、不改写。正式应用不再加载 Supabase 配置，也不把它作为运行时回退；历史账本、生成批次、策略版本和回测结果只使用本地 PostgreSQL，数据库不可用时失败关闭。
 
@@ -15,7 +15,7 @@ Supabase 仅保留为离线、只读迁移来源，不删除、不改写。正�
 
 - `official_draws`：官方开奖快照。
 - `draw_history`：历史生成与实购账本，兼容原 Supabase 字段。
-- `generation_batches`：每次生成的策略版本、截止期号、号码和诊断。
+- `generation_batches`：每次生成的策略版本、截止期号、目标期号、号码和诊断。
 - `strategy_versions`：策略说明、权重和启用状态。
 - `migration_audits`：每次迁移的源/目标计数与摘要校验。
 - `backtest_runs`：回测运行元数据与汇总。
@@ -51,7 +51,7 @@ Supabase 仅保留为离线、只读迁移来源，不删除、不改写。正�
 - 纯覆盖相对随机基线在 28/58/88 元套票上有显著正向增量。
 - 标准 5 注采用最大覆盖，另有 50 个固定种子、50,000 张票的回测支持。
 
-因此 `coverage-any-prize-v2` 使用均匀联合覆盖；历史开奖仅用于防止直接复制最近 12 期号码和生成诊断，不参与概率加权。完整读数见 [`analysis/lottoluck_all_package_backtest_report.ipynb`](../analysis/lottoluck_all_package_backtest_report.ipynb)。
+2.3.0 延续“历史不参与概率加权”的结论，并升级为 `coverage-objective-v3`：复式先展开为标准注，全票零重复；按下一目标期排除全部已购标准注；从多组分散、随机与集中候选票中按任意奖、三等奖以上或多奖并中目标选择。“多奖并中”直接比较同期开奖至少两注中奖的固定均匀样本命中率，不再用号码重叠代替中奖事件。任意奖回执使用固定均匀组合样本估算，一至三等奖和一等奖使用完整组合空间精确计数。既有 1,000 期结果仍是历史验证，不代表未来收益。完整旧版读数见 [`analysis/lottoluck_all_package_backtest_report.ipynb`](../analysis/lottoluck_all_package_backtest_report.ipynb)。
 
 ## 部署与回滚
 

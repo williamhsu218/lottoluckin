@@ -30,6 +30,10 @@ export function shiftCalendarMonth(date: Date, offset: number) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 }
 
+export function shiftCalendarYear(date: Date, offset: number) {
+  return shiftCalendarMonth(date, offset * 12);
+}
+
 export function getCalendarMonthDays(month: Date): CalendarDay[] {
   const firstDay = startOfCalendarMonth(month);
   const mondayOffset = (firstDay.getUTCDay() + 6) % 7;

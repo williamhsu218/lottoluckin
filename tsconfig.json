@@ -26,7 +26,7 @@
   "exclude": [
     "node_modules",
     "dist",
-    "netlify",
-    "releases"
+    "releases",
+    "**/._*"
   ]
 }

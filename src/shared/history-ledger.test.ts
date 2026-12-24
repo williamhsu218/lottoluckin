@@ -5,7 +5,7 @@ const results = [{
   lotteryDrawNum: '26050',
   lotteryDrawResult: '01 02 03 04 05 06 07',
   lotteryDrawTime: '2026-07-20',
-  poolBalanceAfterdraw: '900000000',
+  poolBalanceBeforeDraw: '900000000', poolBalanceAfterdraw: '900000000',
 }];
 
 describe('history ledger', () => {

@@ -59,7 +59,7 @@ export function buildHistoryLedger(history: LedgerHistoryRecord[], lotteryResult
       const cost = getHistoryRecordCost(record);
       const match = checkHits(record, lotteryResults);
       const actualPrizeValue = Number(metadata.actual_prize);
-      const actualPrize = metadata.actual_prize !== '' && Number.isFinite(actualPrizeValue) && actualPrizeValue >= 0
+      const actualPrize = metadata.actual_prize != null && metadata.actual_prize !== '' && Number.isFinite(actualPrizeValue) && actualPrizeValue >= 0
         ? actualPrizeValue
         : null;
 
@@ -83,7 +83,7 @@ export function buildHistoryLedger(history: LedgerHistoryRecord[], lotteryResult
         };
       }
 
-      const estimatedPrize = match.winningLines.reduce(
+      const estimatedPrize = match.winningLines.some(line => line.totalPrizeNum == null) ? null : match.winningLines.reduce(
         (sum: number, line: { totalPrizeNum?: number }) => sum + (Number(line.totalPrizeNum) || 0),
         0,
       );
@@ -99,7 +99,7 @@ export function buildHistoryLedger(history: LedgerHistoryRecord[], lotteryResult
         estimatedPrize,
         actualPrize,
         prizeIsEstimated: actualPrize == null && match.winningLines.some((line: { hasFloating?: boolean }) => Boolean(line.hasFloating)),
-        net: prize - cost,
+        net: prize == null ? null : prize - cost,
         status: won ? 'won' : 'lost',
         match,
       };
@@ -117,6 +117,7 @@ export function summarizeHistoryLedger(entries: LedgerEntry[]) {
     waitingCount: entries.filter(entry => entry.status === 'waiting').length,
     unmatchedCount: entries.filter(entry => entry.status === 'unmatched').length,
     totalCost,
+    unknownPrizeCount: entries.filter(entry => entry.status === 'won' && entry.prize == null).length,
     totalPrize,
     net: totalPrize - totalCost,
     winRate: settled.length === 0 ? 0 : entries.filter(entry => entry.status === 'won').length / settled.length,

@@ -1,0 +1,175 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LottoLuck v2.0 审计与迭代方案</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#152238;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:1080px;margin:32px auto;padding:40px 48px;background:#fff;border:1px solid #dce3ec;border-radius:16px}h1{font-size:30px;line-height:1.35;margin:0 0 16px}h2{font-size:22px;margin-top:40px;padding-top:20px;border-top:1px solid #dce3ec}p{margin:16px 0}strong{color:#102c56}a{color:#205fb9;text-decoration:none;overflow-wrap:anywhere}a:hover{text-decoration:underline}code{font:0.88em/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f8;border-radius:4px;padding:2px 4px;overflow-wrap:anywhere}.table-wrap{max-width:100%;overflow-x:auto;margin:18px 0}table{width:100%;border-collapse:collapse;font-size:14px;min-width:650px}th,td{text-align:left;vertical-align:top;border:1px solid #dce3ec;padding:12px}th{background:#eef3fb;color:#17365e}tr:nth-child(even)td{background:#fafbfd}li{margin:8px 0}@media(max-width:700px){main{margin:0;padding:24px 18px;border:0;border-radius:0}h1{font-size:25px}h2{font-size:20px}body{font-size:15px}}@media print{body{background:white}main{margin:0;border:0;max-width:none;padding:0}table{font-size:11px;min-width:0}h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body><main><h1>LottoLuck v2.0 审计与迭代方案</h1>
+<p>审计日期：2026-09-08。对象：<code>D:\LottoLuck</code> / <code>http://192.168.14.70:3010</code>。本次完成源码审查、隔离构建与测试、故障注入、正式容器和数据库聚合读数、Chrome 桌面及移动视口检查。未修改业务代码、实购记录、认证配置，也未部署或清理镜像。</p>
+<p><strong>判断：这次升级完成了有价值的结构拆分，但还需要一个以数据一致性和回归修复为目标的稳定版本。下一步应优先确保“屏幕上的票、保存的票、回测的票、实购的票一致”，再完善历史分析和交互体验。</strong> 现网健康并不代表这些异常路径已经通过验收。</p>
+<h2>已核实的版本与成果</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>当前证据</th>
+<th>判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正式镜像</td>
+<td><code>latest</code>、<code>release-20260905</code>、<code>v2.0</code> 指向同一镜像，ID 前缀 <code>b749e39b44f9</code></td>
+<td>2026-09-05 21:01 启动的升级版正在运行</td>
+</tr>
+<tr>
+<td>运行状态</td>
+<td>应用与 PostgreSQL 均 <code>running / healthy</code>，各自重启计数为 0</td>
+<td>本次读数没有显示容器运行故障</td>
+</tr>
+<tr>
+<td>实际运行栈</td>
+<td>Node <code>22.23.1</code>、PostgreSQL 18；应用以 <code>node</code> 用户运行，数据库端口只绑定主机回环地址</td>
+<td>保留了基本隔离和非 root 应用运行方式</td>
+</tr>
+<tr>
+<td>业务数据</td>
+<td>245 条历史记录、2,920 期开奖、57 个生成批次；最新官方数据为 26102 期、2026-09-07</td>
+<td>数据库与页面最新期号一致；这些计数不等于逐条内容校验</td>
+</tr>
+<tr>
+<td>模块化</td>
+<td>相比 8 月 23 日备份，<code>App.tsx</code> 从 1,475 行降至 375 行；新增功能目录、hooks、路由和中间件拆分</td>
+<td>改动定位与后续维护更容易</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>主服务、开奖抓取、选号核心已迁入 TypeScript；增加登录限流、API 404 和退出处理</td>
+<td>工程结构有进步，错误处理与类型门禁仍未闭环</td>
+</tr>
+<tr>
+<td>数据迁移</td>
+<td>增加认证、会话、设置表，以及历史记录的 JSONB 列</td>
+<td>处于兼容迁移阶段，不能视为迁移完成</td>
+</tr>
+<tr>
+<td>单元及集成测试</td>
+<td>锁文件安装后，17 个测试文件、104 个测试全部通过；在与生产相同的 Node <code>22.23.1</code> 下复核仍通过</td>
+<td>核心规则和基本认证路径有保护；现有集成测试未连接 PostgreSQL</td>
+</tr>
+<tr>
+<td>构建与类型</td>
+<td><code>npm run build</code> 成功；原始 <code>npm run lint</code> 失败</td>
+<td>Vite/esbuild 构建不会替代 TypeScript 检查</td>
+</tr>
+<tr>
+<td>构建对应关系</td>
+<td><code>package.json</code>、锁文件、schema、服务端产物与生产容器 SHA-256 一致；隔离重建的服务端也一致</td>
+<td>服务端问题可对应当前生产产物</td>
+</tr>
+<tr>
+<td>前端产物</td>
+<td>共享目录 <code>dist/assets</code>、隔离重建、容器前端的主资源文件名不同；9 个 JS/CSS 资源中，共享目录与容器仅 2 个同名同哈希</td>
+<td>不能把共享目录 dist 当作现网前端；跨平台构建差异与源码漂移尚未区分，需发布清单定位</td>
+</tr>
+</tbody>
+</table></div>
+<p>本次源码快照包含 72 个源文件，审计结束复核与当前源文件一致。详细读数见<a href="2026-09-08-evidence/runtime-readback.txt">运行环境证据</a>、<a href="2026-09-08-evidence/database-aggregate.txt">数据库聚合证据</a>、<a href="2026-09-08-evidence/verification-summary.json">测试汇总</a>和<a href="2026-09-08-evidence/frontend-artifact-readback.json">前端资源核对</a>。</p>
+<h2>优先修复的问题</h2>
+<p>优先级定义：P1 为下一稳定版本应解决的问题；P2 为后续迭代。下列“隔离复现”使用合成数据和模拟故障，不能解读为生产已经发生了该事故。</p>
+<p><strong>F01 · P1：本项目自己的备份不能无损往返导入。</strong> 导出返回 <code>created_at / user_id</code>，导入读取 <code>createdAt / userId</code>，前端没有转换。隔离探针确认两个 SQL 参数均变成 <code>null</code>；<code>coalesce(..., now())</code> 会把创建时间改成导入时间，且相同 ID 的冲突更新也会覆盖原创建时间。迁入空库时用户来源字段还会丢失。这会改变生成记录顺序、回测起点及依赖创建时间的历史解释。当前生产没有执行本次导入测试，没有证据表明既有记录已因此被改写。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/server/local-store.ts">local-store.ts:58</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/local-store.ts">local-store.ts:318</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/features/settings/SettingsPage.tsx">SettingsPage.tsx:170</a>。修复应统一带版本的备份协议，导入前完整校验并展示新增、重复、冲突和无效记录；默认保留已存在历史。验收要求“导出→独立库导入→再导出”的规范化内容摘要一致，相同备份重复导入不改时间或内容，无效批次全部回滚。当前备份聚合大小约 160 KB，尚未超过 256 KB 请求上限；还应补充较大备份的容量验收。</p>
+<p><strong>F02 · P1：认证与配置双写会出现假成功和重启回退。</strong> 密码更新、会话撤销及设置落库使用 <code>.catch(() =&gt; {})</code> 忽略数据库错误，随后继续写 JSON 和内存；启动时却优先从 PostgreSQL 加载。隔离故障注入得到：改密返回成功，重启后旧密码可登录、新密码不可登录，旧会话重新有效；配置同样从新模型恢复为旧模型。该缺陷是持久化一致性问题，不是对现网账户的攻击验证。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/server/admin-auth.ts">admin-auth.ts:311</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/admin-auth.ts">admin-auth.ts:337</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/app-settings.ts">app-settings.ts:220</a>。应确定 PostgreSQL 为正式权威存储，改密、撤销旧会话、新会话写入使用事务；失败明确返回失败。JSON 仅作为一次性迁移输入或受控备份，并保留迁移完成标记，避免启动时反复恢复旧会话。验收需覆盖写入失败、部分操作失败、重启、退出登录后的旧会话失效。</p>
+<p><strong>F03 · P1：异步数据库错误可使整个应用进程退出。</strong> 当前锁定 Express 4；历史读写、删除和部分数据路由直接使用 <code>async</code> handler，缺少统一的 promise 错误转交和末尾错误中间件。用合成数据库异常调用 <code>/api/history</code>，Node <code>22.23.1</code> 子进程实际以退出码 1 结束。正式环境的无效 UUID、查询参数或数据库异常可能进入同类路径；本次没有向生产提交这些异常请求。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/server/routes/history.routes.ts">history.routes.ts:18</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/app.ts">app.ts:21</a>。先在现有 Express 4 上补统一异步包装、输入校验、错误映射和脱敏日志即可，不必为此连带大改框架。无效参数返回 400、数据库不可用返回 503，随后健康请求仍可正常完成。参考 <a href="https://expressjs.com/en/guide/error-handling/">Express 官方错误处理说明</a>。</p>
+<p><strong>F04 · P1：当前票面与实购记录没有稳定关联。</strong> 单注重抽只执行 <code>setCurrentDraws</code>，没有保存新票面；“标记已购”却始终更新 <code>history[0]</code>。因此“生成→重抽一注→复制→标记已购”会把旧票面记入账本。切换套餐后继续操作现有票面，也可能采用新套餐价格。锁定保留部分号码后，服务端先保存的生成批次与前端最终票面还可能不同。另有保存失败后临时记录仍留在列表、保存完成前就结束动画并允许后续操作的问题。本项为源码调用链确认，未在正式账本执行标记实购复现。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/features/workbench/hooks/useGenerator.ts">useGenerator.ts:83</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/features/workbench/hooks/useGenerator.ts">useGenerator.ts:232</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/features/history/hooks/useDrawHistory.ts">useDrawHistory.ts:149</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/features/workbench/WorkbenchPage.tsx">WorkbenchPage.tsx:78</a>。建议建立票面草稿、版本和 <code>historyRecordId</code>，套餐及金额随票面冻结；重抽生成新版本，已实购票面保留不可变历史。最终生成批次与历史记录由服务端事务关联；保存完成前禁用实购按钮，失败移除或明确标记临时条目。验收比较屏幕、复制文本、数据库和回测输入的票面摘要，必须一致。</p>
+<p><strong>F05 · P1：走势统计取决于先访问哪个页面。</strong> 正式页面实测：直接打开或刷新 <code>/trends</code>，生成批次为 <strong>0</strong>；从工作台进入为 <strong>49</strong>；先访问完整历史账本，再进入则为 <strong>244</strong>，中奖批次也随之变化。原因是趋势页加载开奖数据，却不独立加载所需的完整生成历史，复用了父组件中其他页面留下的记录。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/App.tsx">App.tsx:145</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/App.tsx">App.tsx:241</a>。每个页面应显式取得自身统计所需数据或服务端汇总，展示加载、完整、失败三种状态。验收同一数据快照下，直达、刷新、前进后退和不同访问顺序的统计完全一致；不能把未加载显示成真实 0。</p>
+<p><strong>F06 · P1：跨规则时期的历史回测缺少明确模式。</strong> <code>lottery.ts</code> 和 <code>coverage-core.ts</code> 各有一份固定七奖级函数，自选回测没有按开奖期号选择规则。合成的 2025 年 <code>5+0</code> 命中被估成 5,000 元，而当时的九奖级规则为 10,000 元。当前七奖级从第 26014 期开始执行；不能把跨时期结果直接解释为当年的真实奖金。号码命中和“是否中任意奖”也应与奖级名称、奖金金额分别处理，不能因此推翻或确认全部既有策略研究。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/shared/lottery.ts">lottery.ts:117</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/shared/coverage-core.ts">coverage-core.ts:394</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/shared/custom-backtest.ts">custom-backtest.ts:310</a>。产品应明确选择“按当期规则历史回放”或“以当前规则模拟历史号码”；奖金缺少当期依据时标为估算或未知。规则实现统一为按生效期号索引的模块，覆盖已支持的各历史时期；派奖与浮动奖金优先采用当期公告，人工实际奖金继续单独保留。官方依据：<a href="https://www.fjtc.com.cn/2019-02/02/content_31561430.htm">2019 年规则</a>、<a href="https://m.lottery.gov.cn/zx/zj/20260205/10052318.html">第 26014 期起的新规说明</a>。</p>
+<p><strong>F07 · P1：上游断网时，已有本地开奖库仍可能被返回为空；“全量同步”只抓近 50 期。</strong> <code>/lottery/history</code> 只有上游返回非空结果时才读取本地库。隔离探针中，数据库已有开奖、上游为空，接口仍返回 200 和空列表，完全没有调用数据库历史读取。主抓取和回退均固定为 50 期；<code>sync-all</code> 不遍历历史分页，也不校验缺期，上游为空时仍可返回成功。抓取还缺少明确的请求超时。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/src/server/routes/lottery.routes.ts">lottery.routes.ts:21</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/routes/lottery.routes.ts">lottery.routes.ts:41</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/server/lottery-data.ts">lottery-data.ts:4</a>。应先读取本地完整数据，再尝试更新并返回来源、最新期号和同步状态；上游失败保留可用历史并明确提示。短期将按钮准确命名为“同步近期开奖”，全量校验作为独立分页、断点续传任务。验收覆盖冷启动断网、空响应、超时、无效号码、缺期和来源冲突。</p>
+<p><strong>F08 · P1：类型检查未成为发布门禁，设置回调已出现实质回归。</strong> 原始锁文件缺少 <code>@types/react / @types/react-dom</code>，React 组件契约没有获得应有的类型检查。仅在隔离副本补齐声明、保持其余锁定依赖后，额外暴露 <code>onSaveRecord</code> 返回值与 <code>SettingsPage</code> 属性不匹配。<code>App</code> 传入 <code>onHistoryApiUrlChange</code>，页面实际调用 <code>onSaveHistoryApi</code>，还缺少 <code>onBack</code>。正式移动端点击“返回工作台”已实测无响应；保存备用接口的错误由源码确认，未改动生产配置测试。原始 lint 另在 <code>lottery-data.ts:52</code> 报 TS2677。</p>
+<p>定位：<a href="/Volumes/192.168.14.70/LottoLuck/package.json">package.json</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/App.tsx">App.tsx:341</a>、<a href="/Volumes/192.168.14.70/LottoLuck/src/features/settings/SettingsPage.tsx">SettingsPage.tsx:198</a>。修复组件属性契约，加入匹配 React 版本的声明依赖；构建部署必须先通过类型检查、测试和关键页面交互检查。逐步启用更严格类型检查，不用批量 <code>any</code> 抹掉问题。证据见<a href="2026-09-08-evidence/lint.log">原始类型检查</a>和<a href="2026-09-08-evidence/lint-with-react-types-locked.log">补齐 React 声明后的检查</a>。</p>
+<h2>后续迭代问题</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>发现及证据</th>
+<th>建议与验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F09 · P2</td>
+<td>Chrome 390×844 中回测可完成，但结果出现后文档宽度为 438 px；截图可见等待时间线、说明和奖级数据向右裁切。结果内层 grid 被内容最小宽度撑开。</td>
+<td>修正结果 grid 的收缩约束、长文本换行及表格局部滚动。320/390/768/1440 px 下页面本身无横向溢出，按钮与底部导航不遮挡内容。定位 <code>CustomBacktestPage.tsx:919</code>。</td>
+</tr>
+<tr>
+<td>F10 · P2</td>
+<td>JSONB 两列各有 244/245 行未填充；schema 版本仅记录 20260804；57 个生成批次与历史记录的外键关联数为 0。旧文本仍可读取，不能称为数据丢失。</td>
+<td>增加显式迁移编号、校验和与迁移审计；在独立恢复库验证后分批补齐。保留旧字段与历史来源，无法可靠关联的旧批次明确标记，禁止按近似时间强行关联。新生成必须完整关联。</td>
+</tr>
+<tr>
+<td>F11 · P2</td>
+<td><code>package.json</code> 仍为 0.0.0，没有 Git 历史；README 引用已不存在的 Netlify/旧路径。LottoLuck 当前有 3 个不同镜像 ID；<code>rollback</code> 指向 8 月 23 日较早镜像，<code>backup-pre-phase4</code> 指向当天较晚版本。共享 dist 也不能对应全部生产前端资源。</td>
+<td>建立源码版本、不可变发布清单和前端资源哈希；清楚记录实际回滚目标及数据库兼容范围。部署脚本已有健康检查和镜像恢复，但缺少强制 lint/test/恢复演练门禁。验证回滚选择后恢复“现网＋一个回滚”的项目级保留规则。本次未清理任何镜像。</td>
+</tr>
+<tr>
+<td>F12 · P2</td>
+<td>页面称“趋势加权／历史频次加权”，当前引擎 <code>DEFAULT_TREND_WEIGHT=0</code>；说明与实际计算不一致。设置页没有调用现存 <code>/settings/llm</code> 接口，AI 服务配置缺少可见管理入口。</td>
+<td>将当前模式准确命名为“联合覆盖”，频次作为历史描述；保留算法目标、版本、数据截止期与回退来源。按使用需要恢复模型配置与格式验证入口。高级诊断放到可展开区域，避免把实现变量名塞入普通票面。</td>
+</tr>
+<tr>
+<td>F13 · P2，兼容修补并入首版</td>
+<td>当前锁文件在线依赖扫描：全部依赖 8 项受影响包，含 4 高危、4 中危；生产依赖 5 项，含 1 高危、4 中危。生产高危项为 <code>undici</code>。这是依赖公告命中，不是现网可利用性证明。</td>
+<td>在隔离分支执行兼容补丁升级并复核锁文件与依赖路径；结合实际用到的请求、解析、代理路径判断可达性。开发工具问题与生产问题分开处置，不为清零报告盲目大版本升级。见<a href="2026-09-08-evidence/npm-audit-production.json">生产依赖扫描</a>，其中包含官方公告链接。</td>
+</tr>
+</tbody>
+</table></div>
+<h2>建议的版本路线</h2>
+<p>工作量是单人开发与验收的粗估，须保留真实设备和外部数据核验时间；版本号为建议，未执行发布。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>目标与范围</th>
+<th>估算</th>
+<th>发布验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>2.0.1 稳定版</strong></td>
+<td>F01–F04、F08；一并修复趋势漏加载、移动端溢出和算法名称等小范围回归。补齐 React 类型、异步错误边界、密码事务、备份协议、票面 ID/版本绑定，升级可兼容的生产依赖补丁。对尚未实现的历史奖金模式和全量同步先准确标识。</td>
+<td>4–6 人日</td>
+<td>原有 104 项仍通过；新增故障与往返测试通过；票面/复制/账本一致；所有入口统计一致；现网缺陷的桌面、移动交互复验通过。</td>
+</tr>
+<tr>
+<td><strong>2.1.0 数据可信版</strong></td>
+<td>F06、F07、F10 的完整实现：规则生效期索引、当期奖金额来源、离线历史读取、分页补全、缺期检测、JSONB 迁移、生成审计关联。将生成与实购修改做成可追踪事件。</td>
+<td>5–8 人日</td>
+<td>独立库恢复与迁移摘要一致；规则切换前后金标样例一致；断网冷启动仍能回测本地历史；空上游不报全量成功；不自动改写已结算结果。</td>
+</tr>
+<tr>
+<td><strong>2.2.0 体验与维护版</strong></td>
+<td>统一页面数据加载和认证上下文，按需拆分仍较大的回测与设置组件；完善移动票面、保存状态、数据来源提示与模型设置。补齐发布清单、回滚演练、文档和运行指标。</td>
+<td>3–5 人日</td>
+<td>五个页面直达/刷新/返回一致；关键键盘路径和手机实机可用；发布清单可定位源码、策略、规则、schema 和资源哈希；只保留已验证的现网与回滚镜像。</td>
+</tr>
+<tr>
+<td><strong>后续研究版</strong></td>
+<td>将策略评估做成独立、默认不写生产库的研究命令。记录数据快照、种子、算法版本、截止期、同预算对照和置信区间；分别展示任意奖命中、奖级和收益口径。</td>
+<td>按需求排期</td>
+<td>保留旧回测结果与来源，不覆盖 8 月 4 日的已有运行；新策略在独立样本和预先确定的口径下比较，结果不包装成未来中奖预测。</td>
+</tr>
+</tbody>
+</table></div>
+<p>前两个版本的最小数据流建议是：<strong>票面草稿 → 服务端校验及版本保存 → 历史记录 ID → 实购事件 → 按目标期规则结算</strong>。生成过程、用户修改、实际购买及人工录入奖金分别保留来源，报表读取完整且带范围说明的数据。</p>
+<p>当前 React + Express + PostgreSQL 足以支持这个项目。近期没有证据要求引入微服务、Redis、消息队列或迁移 Web 框架。应优先修复业务边界和发布门禁，再依据真实负载决定性能投入。</p>
+<h2>验证范围与限制</h2>
+<ul>
+<li>原始依赖下完成锁定安装、构建、104 项测试；Node 22.23.1 下再次确认测试通过。补齐 React 声明的检查属于额外诊断，没有改动项目依赖文件。</li>
+<li>故障探针覆盖备份字段映射、密码及设置写失败后重启、上游空数据、本地数据库异常导致进程退出、历史规则奖金偏差；均使用合成数据或测试替身。未实际断开生产数据库、改密、恢复备份或执行错误写入。</li>
+<li>正式页面检查了工作台、历史账本、走势、设置、自选回测；完成一段现有草稿的浏览器内历史回放，未生成新号码或标记实购。历史套票搜索框的方向键展开与 Escape 收起可用；采集的浏览器日志没有 error/warn。发现了统计顺序依赖、返回按钮失效和结果横向溢出。</li>
+<li>桌面证据包含 1440×1000，移动证据为 Chrome 390×844 视口模拟，不能替代手机实机、Safari、读屏软件或弱网设备验收；未改变正式主题或模型配置。</li>
+<li>数据库只执行聚合只读查询；未逐条对照 2,920 期原始公告，未实测付费模型，也未进行正式恢复或回滚演练。浏览器打开页面触发了应用自身的常规开奖刷新。</li>
+</ul>
+<p>可复现材料见<a href="2026-09-08-evidence/fault-probes.ts.txt">故障探针源码</a>、<a href="2026-09-08-evidence/fault-probes.json">探针结果</a>、<a href="2026-09-08-evidence/crash-probe.log">异步错误进程退出记录</a>、<a href="2026-09-08-evidence/source-manifest.json">源码摘要清单</a>和<a href="2026-09-08-evidence/browser-checks.json">页面检查记录</a>。探针保存为文本以免影响项目编译范围；复制到隔离源码副本的 <code>evidence/</code> 目录并恢复 <code>.ts</code> 扩展名，可在 Node 22.23.1 下用 <code>node --import tsx</code> 运行。它们不连接正式数据库。</p></main></body></html>

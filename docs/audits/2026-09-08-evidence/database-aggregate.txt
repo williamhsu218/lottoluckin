@@ -1,0 +1,6 @@
+BEGIN
+{"history_count" : 245, "official_count" : 2920, "generation_count" : 57, "generation_linked" : 0, "purchased_count" : 78, "history_jsonb_missing" : 244, "metadata_jsonb_missing" : 244, "history_export_bytes" : 163834, "latest_draw" : "26102", "latest_time" : "2026-09-07", "oldest_draw" : "07001", "schema_versions" : ["20260804_local_warehouse_v1"], "admin_count" : 1, "admin_password_change_required" : false, "completed_backtests" : 1}
+supabase|190
+local|55
+{"latest_backtest" : "coverage-any-prize-v1", "targets" : 1000, "window" : 50, "completed" : "2026-08-04T07:35:49.548419+00:00"}
+COMMIT

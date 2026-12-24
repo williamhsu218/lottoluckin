@@ -8,5 +8,12 @@ coverage/
 .env*
 !.env.example
 .vercel
-data/
-releases/
+/data/
+/releases/
+/backups/
+/qa-data/
+/output/
+/codex-deps/
+/.codex-deps/
+*.dump
+

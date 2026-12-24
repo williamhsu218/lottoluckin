@@ -1,8 +1,13 @@
+import { prizeLevelForRule, ruleForDraw, quotePrize, prizeSourceLabel } from './prize-rules';
 export interface LottoResult {
   lotteryDrawNum: string;
   lotteryDrawResult: string;
   lotteryDrawTime: string;
   poolBalanceAfterdraw?: string;
+  poolBalanceBeforeDraw?: string;
+  prizes?: Record<number, { basic?: number; additional?: number }>;
+  provenance?: { provider: 'sporttery' | 'fallback' | 'legacy'; fetchedAt?: string; sourceUrl?: string; announcementUrl?: string };
+
 }
 
 export interface DrawSet {
@@ -27,12 +32,17 @@ export type PurchaseOption = {
   additional: boolean;
 };
 
+// 国家体育总局体彩中心 2026-09-30 公告，36/66 元套票及六款套票追加于 2026-10-09 上线。
+export const OFFICIAL_PACKAGE_NOTICE_URL = 'https://www.gstc.org.cn/newsDetail/160700/80320';
+
 export const PACKAGES: PackageDef[] = [
   { id: 'p_1', name: '标准1注', price: 2, desc: '1注单式，基本投注', configs: [{ f: 5, b: 2, count: 1 }] },
   { id: 'p_5', name: '标准5注', price: 10, desc: '5注单式，基本投注', configs: [{ f: 5, b: 2, count: 5 }] },
   { id: 'p_18', name: '18元套票', price: 18, desc: '6注单式 + 1注(5+3)复式', configs: [{ f: 5, b: 2, count: 6 }, { f: 5, b: 3, count: 1 }] },
   { id: 'p_28', name: '28元套票', price: 28, desc: '8注单式 + 1注(6+2)复式', configs: [{ f: 5, b: 2, count: 8 }, { f: 6, b: 2, count: 1 }] },
+  { id: 'p_36', name: '36元套票', price: 36, desc: '8注单式 + 1组(5+5)复式', configs: [{ f: 5, b: 2, count: 8 }, { f: 5, b: 5, count: 1 }] },
   { id: 'p_58', name: '58元套票', price: 58, desc: '8注单式 + 1注(7+2)复式', configs: [{ f: 5, b: 2, count: 8 }, { f: 7, b: 2, count: 1 }] },
+  { id: 'p_66', name: '66元套票', price: 66, desc: '5注单式 + (6+3)复式 + (5+5)复式', configs: [{ f: 5, b: 2, count: 5 }, { f: 6, b: 3, count: 1 }, { f: 5, b: 5, count: 1 }] },
   { id: 'p_88', name: '88元套票', price: 88, desc: '5单式+(7+2)复式+(6+3)复式', configs: [{ f: 5, b: 2, count: 5 }, { f: 7, b: 2, count: 1 }, { f: 6, b: 3, count: 1 }] },
 ];
 
@@ -65,8 +75,6 @@ export function getPackagePurchaseOptions(pkg: PackageDef): PurchaseOption[] {
     price: pkg.price,
     additional: false,
   };
-  if (pkg.id !== 'p_1' && pkg.id !== 'p_5') return [basic];
-
   return [
     basic,
     {
@@ -114,16 +122,7 @@ export function expandDraw(draw: DrawSet): DrawSet[] {
   return res;
 }
 
-export const getPrizeLevel = (f: number, b: number): number => {
-  if (f === 5 && b === 2) return 1;
-  if (f === 5 && b === 1) return 2;
-  if ((f === 5 && b === 0) || (f === 4 && b === 2)) return 3;
-  if (f === 4 && b === 1) return 4;
-  if ((f === 3 && b === 2) || (f === 4 && b === 0)) return 5;
-  if ((f === 3 && b === 1) || (f === 2 && b === 2)) return 6;
-  if ((f === 3 && b === 0) || (f === 1 && b === 2) || (f === 2 && b === 1) || (f === 0 && b === 2)) return 7;
-  return 0;
-};
+export const getPrizeLevel = (f: number, b: number, drawNum?: string): number => prizeLevelForRule(f, b, ruleForDraw(drawNum ?? '26014'));
 
 export const formatNumber = (num: number) => num.toString().padStart(2, '0');
 
@@ -140,34 +139,6 @@ export const getHistoryPreviewDraws = (draws: DrawSet[], expanded: boolean, prev
   return draws.slice(0, previewCount);
 };
 
-export const getDynamicPrizeStr = (pLevel: number, poolBalanceAfterdraw: string | undefined, additional = false) => {
-  const poolAmount = poolBalanceAfterdraw ? parseInt(poolBalanceAfterdraw.replace(/,/g, ''), 10) : 0;
-  const isHighPool = poolAmount >= 800000000;
-
-  if (pLevel === 1) return additional ? '浮动(追加约1800万)' : '浮动(约1000万)';
-  if (pLevel === 2) return additional ? '浮动(追加约36万)' : '浮动(约20万)';
-  if (pLevel === 3) return isHighPool ? '6,666元' : '5,000元';
-  if (pLevel === 4) return isHighPool ? '380元' : '300元';
-  if (pLevel === 5) return isHighPool ? '200元' : '150元';
-  if (pLevel === 6) return isHighPool ? '18元' : '15元';
-  if (pLevel === 7) return isHighPool ? '7元' : '5元';
-  return '-';
-};
-
-export const getDynamicPrizeNum = (pLevel: number, poolBalanceAfterdraw: string | undefined, additional = false) => {
-  const poolAmount = poolBalanceAfterdraw ? parseInt(poolBalanceAfterdraw.replace(/,/g, ''), 10) : 0;
-  const isHighPool = poolAmount >= 800000000;
-
-  if (pLevel === 1) return additional ? 18000000 : 10000000;
-  if (pLevel === 2) return additional ? 360000 : 200000;
-  if (pLevel === 3) return isHighPool ? 6666 : 5000;
-  if (pLevel === 4) return isHighPool ? 380 : 300;
-  if (pLevel === 5) return isHighPool ? 200 : 150;
-  if (pLevel === 6) return isHighPool ? 18 : 15;
-  if (pLevel === 7) return isHighPool ? 7 : 5;
-  return 0;
-};
-
 export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[]) => {
   if (results.length === 0) return null;
 
@@ -176,28 +147,31 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
     meta = JSON.parse(historyRec.excluded || '{}');
   } catch (e) {}
   const additional = meta.additional === true || String(meta.pkg || '').endsWith('追加');
-  const purchaseDate = new Date(meta.purchased_at || historyRec.created_at);
+  const purchaseDate = new Date(new Date(meta.purchased_at || historyRec.created_at).getTime() + 8 * 3600_000);
 
   const drawDate = new Date(purchaseDate);
-  if (purchaseDate.getHours() >= 21) {
-    drawDate.setDate(drawDate.getDate() + 1);
+  if (purchaseDate.getUTCHours() >= 21) {
+    drawDate.setUTCDate(drawDate.getUTCDate() + 1);
   }
 
-  const yyyy = drawDate.getFullYear();
-  const mm = String(drawDate.getMonth() + 1).padStart(2, '0');
-  const dd = String(drawDate.getDate()).padStart(2, '0');
+  const yyyy = drawDate.getUTCFullYear();
+  const mm = String(drawDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(drawDate.getUTCDate()).padStart(2, '0');
   const pDateStr = `${yyyy}-${mm}-${dd}`;
 
-  const sortedResults = [...results].reverse();
-  const targetResult = sortedResults.find(r => r.lotteryDrawTime >= pDateStr);
+  const sortedResults = [...results].sort((a, b) => a.lotteryDrawTime.localeCompare(b.lotteryDrawTime));
+  const storedTargetDrawNum = typeof meta.target_draw_num === 'string' ? meta.target_draw_num : '';
+  const targetResult = storedTargetDrawNum
+    ? sortedResults.find(r => r.lotteryDrawNum === storedTargetDrawNum)
+    : sortedResults.find(r => r.lotteryDrawTime >= pDateStr);
 
   if (!targetResult) {
     return { isWaiting: true };
   }
 
-  const targetIdx = results.findIndex(r => r.lotteryDrawNum === targetResult.lotteryDrawNum);
-  const previousResult = results[targetIdx + 1];
-  const effectivePoolBalance = previousResult ? previousResult.poolBalanceAfterdraw : targetResult.poolBalanceAfterdraw;
+  const targetIdx = sortedResults.findIndex(r => r.lotteryDrawNum === targetResult.lotteryDrawNum);
+  const previousResult = sortedResults[targetIdx - 1];
+  const effectivePoolBalance = previousResult?.poolBalanceAfterdraw;
 
   const draws = parseHistoryRecord(historyRec);
   if (draws.length === 0) return null;
@@ -218,6 +192,8 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
 
     const isMultiplex = expanded.length > 1;
     let lineTotalPrizeNum = 0;
+    let unknownPrizeLines = 0;
+    const sources = new Set<string>();
     const hitCounts: Record<number, number> = {};
     let highestPrize = 99;
     let lineHitScore = 0;
@@ -227,19 +203,23 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
     expanded.forEach((cmb, cIdx) => {
       const fHits = cmb.front.filter(n => resFront.includes(n));
       const bHits = cmb.back.filter(n => resBack.includes(n));
-      const pLevel = getPrizeLevel(fHits.length, bHits.length);
+      const pLevel = getPrizeLevel(fHits.length, bHits.length, targetResult.lotteryDrawNum);
       const score = (fHits.length * 2) + bHits.length;
 
       if (score > lineHitScore) lineHitScore = score;
 
       if (pLevel > 0) {
         hitCounts[pLevel] = (hitCounts[pLevel] || 0) + 1;
-        lineTotalPrizeNum += getDynamicPrizeNum(pLevel, effectivePoolBalance, additional);
+        const quote = quotePrize(pLevel, targetResult, { previousPool: effectivePoolBalance, additional });
+        if (quote.amount == null) unknownPrizeLines += 1;
+        else lineTotalPrizeNum += quote.amount;
+        sources.add(prizeSourceLabel[quote.source]);
         if (pLevel < highestPrize) highestPrize = pLevel;
         winningSubTickets.push({
           subId: cIdx + 1,
           pLevel,
-          amount: getDynamicPrizeStr(pLevel, effectivePoolBalance, additional),
+          amount: quote.amount == null ? '金额待补齐' : `${quote.amount.toLocaleString('zh-CN')}元`,
+          prizeSource: prizeSourceLabel[quote.source],
           fHits,
           bHits,
           frontStr: cmb.front.map(n => formatNumber(n)).join(' '),
@@ -256,8 +236,11 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
         backStr: draw.back.map(n => formatNumber(n)).join(' '),
         hitCounts,
         highestPrize,
-        totalPrizeNum: lineTotalPrizeNum,
-        hasFloating: hitCounts[1] || hitCounts[2],
+        totalPrizeNum: unknownPrizeLines ? null : lineTotalPrizeNum,
+        knownPrizeNum: lineTotalPrizeNum,
+        unknownPrizeLines,
+        prizeSources: [...sources],
+        hasFloating: unknownPrizeLines > 0,
         fHits: draw.front.filter(n => resFront.includes(n)),
         bHits: draw.back.filter(n => resBack.includes(n)),
         winningSubTickets,
@@ -275,6 +258,8 @@ export const checkHits = (historyRec: HistoryLikeRecord, results: LottoResult[])
   return {
     drawNum: targetResult.lotteryDrawNum,
     drawTime: targetResult.lotteryDrawTime,
+    ruleId: ruleForDraw(targetResult.lotteryDrawNum)?.id || 'unsupported',
+    announcementUrl: targetResult.provenance?.announcementUrl,
     winningLines: winningLines.sort((a, b) => a.highestPrize - b.highestPrize),
     bestNoPrizeInfo: winningLines.length === 0 ? bestNoPrizeInfo : null,
     bestNoPrizeComboNum,

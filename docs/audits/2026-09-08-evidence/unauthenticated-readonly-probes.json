@@ -1,0 +1,72 @@
+[
+  {
+    "path": "/api/health",
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": null,
+    "xPoweredBy": "Express",
+    "body": {
+      "status": "ok",
+      "service": "lottoluck",
+      "uptimeSeconds": 211806,
+      "database": {
+        "enabled": true,
+        "ready": true,
+        "history_count": 245,
+        "official_count": 2920,
+        "generation_count": 57,
+        "backtest_count": 1
+      }
+    }
+  },
+  {
+    "path": "/api/auth/session",
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": "no-store",
+    "xPoweredBy": "Express",
+    "body": {
+      "authenticated": false
+    }
+  },
+  {
+    "path": "/api/history",
+    "status": 401,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": null,
+    "xPoweredBy": "Express",
+    "body": {
+      "error": "请先登录管理员账号"
+    }
+  },
+  {
+    "path": "/api/settings/llm",
+    "status": 401,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": null,
+    "xPoweredBy": "Express",
+    "body": {
+      "error": "请先登录管理员账号"
+    }
+  },
+  {
+    "path": "/api/data/export",
+    "status": 401,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": null,
+    "xPoweredBy": "Express",
+    "body": {
+      "error": "请先登录管理员账号"
+    }
+  },
+  {
+    "path": "/api/no-such-route",
+    "status": 404,
+    "contentType": "application/json; charset=utf-8",
+    "cacheControl": null,
+    "xPoweredBy": "Express",
+    "body": {
+      "error": "API route not found"
+    }
+  }
+]

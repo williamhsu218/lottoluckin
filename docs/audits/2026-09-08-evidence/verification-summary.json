@@ -1,0 +1,47 @@
+{
+  "date": "2026-09-08",
+  "scope": "LottoLuck audit, no business source or production account/history changes",
+  "productionNode": "22.23.1",
+  "testNode": "22.23.1",
+  "tests": {
+    "files": 17,
+    "passed": 104,
+    "failed": 0,
+    "success": true
+  },
+  "originalLint": {
+    "exitCode": 2,
+    "errors": 1
+  },
+  "lockedDependenciesWithAdditionalReactDeclarations": {
+    "exitCode": 2,
+    "sourceErrors": 3,
+    "productionDependencyFilesChanged": false
+  },
+  "originalBuild": {
+    "exitCode": 0,
+    "backendHashMatchesProduction": true
+  },
+  "faultProbeScope": "Synthetic accounts, tickets, test double database; no real database or LLM connection",
+  "asyncErrorChildExitCode": 1,
+  "browser": "Chrome, authenticated production session, 1440x1000 and 390x844",
+  "limitations": [
+    "No physical-device or Safari acceptance",
+    "No production restore/password/failure injection",
+    "No paid LLM test",
+    "No per-draw full official data reconciliation",
+    "Frontend artifact differences not attributed to source drift vs platform differences"
+  ],
+  "reportRenderCheck": {
+    "desktop": [
+      1440,
+      1000
+    ],
+    "mobile": [
+      390,
+      844
+    ],
+    "mobileDocumentWidth": 390,
+    "localLinksValid": true
+  }
+}

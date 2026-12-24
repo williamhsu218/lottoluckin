@@ -1,26 +1,31 @@
 {
   "name": "lottoluckin",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.6.2",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --external:vite --external:express --external:cheerio --external:@google/genai --external:dotenv --outfile=dist/server.cjs",
-    "start": "node dist/server.cjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js && esbuild scripts/migrate-history-jsonb.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/migrate-history-jsonb.js && node scripts/write-release-manifest.mjs",
+    "start": "node dist/server.js",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "db:import:official": "node scripts/import-official-snapshot.mjs",
     "db:import:supabase": "node scripts/import-supabase-json.mjs",
-    "backtest:coverage": "node scripts/run-coverage-backtest.mjs"
+    "backtest:coverage": "tsx scripts/run-coverage-backtest.ts",
+    "validate:probability": "tsx scripts/validate-probability-v3.ts",
+    "verify": "npm run lint && npm test && npm run build",
+    "test:postgres": "node scripts/test-postgres.mjs",
+    "db:migrate:history": "node dist/migrate-history-jsonb.js",
+    "verify:artifact": "node scripts/verify-release.mjs",
+    "validate:coverage": "tsx scripts/validate-coverage-v4.ts"
   },
   "dependencies": {
-    "@google/genai": "^1.52.0",
     "cheerio": "^1.2.0",
     "date-fns": "^4.1.0",
     "dotenv": "^17.2.3",
-    "express": "^4.21.2",
+    "express": "4.22.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "pg": "^8.22.0",
@@ -33,13 +38,19 @@
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.20.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.0.2",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
+    "jsdom": "^27.4.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vite": "^8.0.16",
     "vitest": "^4.1.8"
+  },
+  "overrides": {
+    "qs": "6.16.0"
   }
 }

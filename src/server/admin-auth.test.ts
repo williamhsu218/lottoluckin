@@ -67,3 +67,12 @@ describe('admin auth service', () => {
     expect(restarted.getSession(login.token)).toBeNull();
   });
 });
+
+it('never falls back to JSON when the configured PostgreSQL authority is unavailable', async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'lottoluck-auth-authority-'));
+  const fileService = createAdminAuthService({ dataDir }); await fileService.initialize();
+  const unavailable = { connect: async () => { throw new Error('database unavailable'); } } as any;
+  const service = createAdminAuthService({ dataDir, pool: unavailable });
+  await expect(service.initialize()).rejects.toThrow('database unavailable');
+  await expect(service.login('willhsu', '123455')).rejects.toThrow('not initialized');
+});
