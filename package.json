@@ -1,7 +1,7 @@
 {
   "name": "lottoluckin",
   "private": true,
-  "version": "2.7.0",
+  "version": "2.8.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -11,6 +11,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "db:import:official": "node scripts/import-official-snapshot.mjs",
     "db:import:supabase": "node scripts/import-supabase-json.mjs",
     "backtest:coverage": "tsx scripts/run-coverage-backtest.ts",
@@ -34,6 +35,7 @@
     "recharts": "^3.8.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.1",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",

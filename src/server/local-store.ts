@@ -2,12 +2,22 @@ import { normalizeDrawNum } from '../shared/prize-rules';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
+import { portfolioDiagnostics } from '../shared/coverage-core';
+import {
+  cloneDefaultHolidayClosures,
+  sanitizeHolidayClosures,
+  validateHolidayClosures,
+  type HolidayClosureRange,
+} from '../shared/holiday-closures';
 import type { DrawSet, LottoResult } from '../shared/lottery';
 import { resolveTargetDrawContext, type TargetDrawContext } from '../shared/target-draw';
 import { sanitizeUserPreferences, validateUserPreferences, type UserPreferences } from '../shared/user-preferences';
 import { backupDigest, classifyBackup, validateHistoryBackup, type BackupRecord } from './history-backup';
 import { HttpError } from './http-errors';
 import { inTransaction } from './persistence';
+
+export const TICKET_WRITE_LOCK_KEY = 2102027;
+const HOLIDAY_CLOSURES_KEY = 'draw_holiday_closures_v1';
 
 export type HistoryInput = {
   id?: string;
@@ -183,29 +193,76 @@ export function createLocalStore({
     return mapHistoryRow(rows[0]);
   }
 
-  async function updateHistory(id: string, input: { purchased?: boolean; excluded?: string; metadata?: any }) {
-    let metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
-    if (!metadataJson && input.excluded) {
+  async function updateHistory(
+    id: string,
+    input: {
+      purchased?: boolean;
+      excluded?: string;
+      metadata?: any;
+      bindCurrentTargetWhenPurchased?: boolean;
+    },
+  ) {
+    let parsedBoundExcluded: Record<string, unknown> | null = null;
+    if (input.purchased === true && input.bindCurrentTargetWhenPurchased === true && typeof input.excluded === 'string') {
       try {
         const parsed = JSON.parse(input.excluded);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          metadataJson = JSON.stringify(parsed);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error();
         }
+        parsedBoundExcluded = parsed as Record<string, unknown>;
       } catch {
-        // ignore
+        throw new HttpError(400, '元数据格式无效');
       }
     }
 
-    const { rows } = await requirePool().query(
-      `update draw_history
-          set purchased = coalesce($2::boolean, purchased),
-              excluded = coalesce($3::text, excluded),
-              metadata = coalesce($4::jsonb, metadata)
-        where id = $1::uuid
-        returning id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata`,
-      [id, typeof input.purchased === 'boolean' ? input.purchased : null, input.excluded ?? null, metadataJson],
-    );
-    return rows[0] ? mapHistoryRow(rows[0]) : null;
+    const executeUpdate = async (connection: Pool | PoolClient) => {
+      let excludedText: string | null = input.excluded ?? null;
+      let metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+
+      if (parsedBoundExcluded) {
+        const target = await getTargetDrawContext(connection);
+        if (!target) throw new HttpError(503, '最新开奖期号不可用，无法标记实购');
+        const boundExcluded: Record<string, unknown> = {
+          ...parsedBoundExcluded,
+          target_draw_num: target.targetDrawNum,
+          target_draw_date: target.targetDrawDate,
+        };
+        excludedText = JSON.stringify(boundExcluded);
+        const boundMetadata = input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+          ? { ...input.metadata, target_draw_num: target.targetDrawNum, target_draw_date: target.targetDrawDate }
+          : boundExcluded;
+        metadataJson = JSON.stringify(boundMetadata);
+      } else if (!metadataJson && excludedText) {
+        try {
+          const parsed = JSON.parse(excludedText);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            metadataJson = JSON.stringify(parsed);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const { rows } = await connection.query(
+        `update draw_history
+            set purchased = coalesce($2::boolean, purchased),
+                excluded = coalesce($3::text, excluded),
+                metadata = coalesce($4::jsonb, metadata)
+          where id = $1::uuid
+          returning id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata`,
+        [id, typeof input.purchased === 'boolean' ? input.purchased : null, excludedText, metadataJson],
+      );
+      return rows[0] ? mapHistoryRow(rows[0]) : null;
+    };
+
+    if (input.purchased === true) {
+      return withTransaction(async client => {
+        await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
+        return executeUpdate(client);
+      });
+    }
+
+    return executeUpdate(requirePool());
   }
 
   async function deleteHistory(id: string) {
@@ -216,6 +273,7 @@ export function createLocalStore({
   async function upsertOfficialDraws(results: LottoResult[], source = 'official_api') {
     if (!Array.isArray(results) || results.length === 0) return 0;
     return withTransaction(async client => {
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
       let affected = 0;
       for (const result of results) {
         if (!result?.lotteryDrawNum || !result?.lotteryDrawResult || !result?.lotteryDrawTime) continue;
@@ -289,11 +347,84 @@ export function createLocalStore({
     return rows[0];
   }
 
-  async function saveTicket(input: HistoryInput, generation?: Omit<GenerationInput, 'historyRecordId'>) {
+  async function saveTicket(
+    input: HistoryInput,
+    generation?: Omit<GenerationInput, 'historyRecordId'>,
+    options?: { bindCurrentTargetWhenPurchased?: boolean },
+  ) {
+    let parsedBoundExcluded: Record<string, unknown> | null = null;
+    if (input.purchased === true && options?.bindCurrentTargetWhenPurchased) {
+      try {
+        const rawExcluded = input.excluded === undefined ? '{}' : input.excluded;
+        if (typeof rawExcluded !== 'string') throw new Error();
+        const parsed = JSON.parse(rawExcluded);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error();
+        }
+        parsedBoundExcluded = parsed as Record<string, unknown>;
+      } catch {
+        throw new HttpError(400, '票面元数据无效');
+      }
+    }
+
     return withTransaction(async client => {
-      const record = await insertHistory(input, client);
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
+      let nextInput = input;
+      if (parsedBoundExcluded) {
+        const target = await getTargetDrawContext(client);
+        if (!target) throw new HttpError(503, '最新开奖期号不可用，无法确定投注目标期');
+        const boundExcluded: Record<string, unknown> = {
+          ...parsedBoundExcluded,
+          target_draw_num: target.targetDrawNum,
+          target_draw_date: target.targetDrawDate,
+        };
+        const boundMetadata = input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+          ? { ...input.metadata, target_draw_num: target.targetDrawNum, target_draw_date: target.targetDrawDate }
+          : boundExcluded;
+        nextInput = {
+          ...input,
+          excluded: JSON.stringify(boundExcluded),
+          metadata: boundMetadata,
+        };
+      }
+      const record = await insertHistory(nextInput, client);
       if (generation) await insertGeneration({ ...generation, historyRecordId: record.id }, client);
       return record;
+    });
+  }
+
+  async function saveGeneratedTicket({
+    expectedTarget,
+    draws,
+    historyInput,
+    generationInput,
+  }: {
+    expectedTarget: TargetDrawContext;
+    draws: DrawSet[];
+    historyInput: HistoryInput;
+    generationInput: Omit<GenerationInput, 'historyRecordId'>;
+  }): Promise<{ record: BackupRecord; target: TargetDrawContext }> {
+    return withTransaction(async client => {
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
+      const currentTarget = await getTargetDrawContext(client);
+      if (!currentTarget) throw new HttpError(503, '最新开奖期号不可用，无法确定投注目标期');
+      if (
+        currentTarget.targetDrawNum !== expectedTarget.targetDrawNum
+        || currentTarget.targetDrawDate !== expectedTarget.targetDrawDate
+      ) {
+        throw new HttpError(409, '目标期已变化，请刷新开奖后重新生成号码');
+      }
+      const purchasedDraws = await purchasedDrawsForTarget(currentTarget, client);
+      const uniqueness = portfolioDiagnostics(draws, purchasedDraws);
+      if (uniqueness.internalDuplicateLineCount > 0) {
+        throw new HttpError(400, '复式展开后存在重复标准注，请重新生成');
+      }
+      if (uniqueness.externalDuplicateLineCount > 0) {
+        throw new HttpError(409, '号码与本期已购票重复，请重新生成');
+      }
+      const record = await insertHistory(historyInput, client);
+      await insertGeneration({ ...generationInput, historyRecordId: record.id }, client);
+      return { record, target: currentTarget };
     });
   }
 
@@ -309,19 +440,81 @@ export function createLocalStore({
     return rows.flatMap(row => Array.isArray(row.draws) ? row.draws : []);
   }
 
-  async function getTargetDrawContext(): Promise<TargetDrawContext | null> {
-    const { rows } = await requirePool().query(
+  async function getHolidayClosures(
+    connection: Pool | PoolClient = requirePool(),
+  ): Promise<{ closures: HolidayClosureRange[]; isCustomized: boolean; updatedAt: string | null }> {
+    const { rows } = await connection.query(
+      'select value, updated_at from system_settings where key = $1',
+      [HOLIDAY_CLOSURES_KEY],
+    );
+    if (!rows[0]) {
+      return {
+        closures: cloneDefaultHolidayClosures(),
+        isCustomized: false,
+        updatedAt: null,
+      };
+    }
+    return {
+      closures: sanitizeHolidayClosures(rows[0].value),
+      isCustomized: true,
+      updatedAt: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async function saveHolidayClosures(
+    closures: HolidayClosureRange[],
+  ): Promise<{ closures: HolidayClosureRange[]; isCustomized: true; updatedAt: string }> {
+    const validated = validateHolidayClosures(closures);
+    return withTransaction(async client => {
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
+      const { rows } = await client.query(
+        `insert into system_settings (key, value, updated_at)
+         values ($1, $2::jsonb, now())
+         on conflict (key) do update set value = excluded.value, updated_at = now()
+         returning value, updated_at`,
+        [HOLIDAY_CLOSURES_KEY, JSON.stringify(validated)],
+      );
+      return {
+        closures: sanitizeHolidayClosures(rows[0].value),
+        isCustomized: true as const,
+        updatedAt: new Date(rows[0].updated_at).toISOString(),
+      };
+    });
+  }
+
+  async function resetHolidayClosures(): Promise<{ closures: HolidayClosureRange[]; isCustomized: false; updatedAt: null }> {
+    return withTransaction(async client => {
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
+      await client.query('delete from system_settings where key = $1', [HOLIDAY_CLOSURES_KEY]);
+      return {
+        closures: cloneDefaultHolidayClosures(),
+        isCustomized: false as const,
+        updatedAt: null,
+      };
+    });
+  }
+
+  async function getTargetDrawContext(connection: Pool | PoolClient = requirePool()): Promise<TargetDrawContext | null> {
+    const { rows } = await connection.query(
       `select lottery_draw_num, lottery_draw_time
          from official_draws
         order by lottery_draw_num desc
         limit 1`,
     );
     if (!rows[0]) return null;
-    return resolveTargetDrawContext(rows[0].lottery_draw_num, rows[0].lottery_draw_time);
+    const holidayState = await getHolidayClosures(connection);
+    return resolveTargetDrawContext(
+      rows[0].lottery_draw_num,
+      rows[0].lottery_draw_time,
+      holidayState.closures,
+    );
   }
 
-  async function purchasedDrawsForTarget(context: TargetDrawContext): Promise<DrawSet[]> {
-    const { rows } = await requirePool().query(
+  async function purchasedDrawsForTarget(
+    context: TargetDrawContext,
+    connection: Pool | PoolClient = requirePool(),
+  ): Promise<DrawSet[]> {
+    const { rows } = await connection.query(
       `select front, draws, metadata, created_at
          from draw_history
         where purchased = true
@@ -395,6 +588,7 @@ export function createLocalStore({
     const validation = validateHistoryBackup(payload);
     if (validation.invalid.length) throw new HttpError(400, `备份校验失败：第 ${validation.invalid[0].row} 条${validation.invalid[0].reason}。未导入任何记录。`);
     return withTransaction(async client => {
+      await client.query(`select pg_advisory_xact_lock(${TICKET_WRITE_LOCK_KEY})`);
       // Keep classification and insertion in one transaction; existing history is immutable here.
       await client.query('lock table draw_history in share row exclusive mode');
       const existing = await client.query('select id, source_user_id, front, back, excluded, purchased, created_at, source_system, draws, metadata from draw_history');
@@ -500,12 +694,16 @@ export function createLocalStore({
     previewHistoryImport,
     insertHistory,
     saveTicket,
+    saveGeneratedTicket,
     updateHistory,
     deleteHistory,
     upsertOfficialDraws,
     listOfficialDraws,
     insertGeneration,
     recentGenerationDraws,
+    getHolidayClosures,
+    saveHolidayClosures,
+    resetHolidayClosures,
     getTargetDrawContext,
     purchasedDrawsForTarget,
     latestBacktestSummary,

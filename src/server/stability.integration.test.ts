@@ -13,7 +13,9 @@ import { backupDigest } from './history-backup';
 import { createApp } from './app';
 import { createOfficialHistoryService } from './official-history-service';
 import { PACKAGES } from '../shared/lottery';
+import { DEFAULT_HOLIDAY_CLOSURES, type HolidayClosureRange } from '../shared/holiday-closures';
 import { DEFAULT_USER_PREFERENCES } from '../shared/user-preferences';
+import { buildGeneratedPersistencePayload } from './ticket-persistence';
 
 const url = process.env.TEST_DATABASE_URL;
 // Never run write tests on the production database, even if DATABASE_URL is set.
@@ -49,6 +51,35 @@ suite('PostgreSQL stability and failure recovery', () => {
     await query(`create trigger qa_write_failure before ${events} on ${table} for each row execute function qa_fail_write()`);
   }
   async function removeTrigger(table: string) { await query(`drop trigger qa_write_failure on ${table}`); }
+  async function startAuthedHttpServer(
+    latestDraw: { lotteryDrawNum: string; lotteryDrawTime: string; lotteryDrawResult: string },
+    existingCookie?: string,
+  ) {
+    const auth = authService();
+    await auth.initialize();
+    let cookie = existingCookie;
+    if (!cookie) {
+      const initialLogin = await auth.login('qa-admin', 'qa-initial-password');
+      const login = await auth.changePassword(initialLogin.token, 'qa-initial-password', 'qa-changed-password');
+      cookie = `lottoluck_admin_session=${login.token}`;
+    }
+    const historyService = createOfficialHistoryService({
+      fetchLotteryHistory: async () => ({ value: { list: [latestDraw] } }),
+    });
+    if (httpServer) {
+      await new Promise<void>(resolve => httpServer!.close(() => resolve()));
+      httpServer = undefined;
+    }
+    httpServer = createServer(await createApp({ adminAuth: auth, localStore: store, historyService, enableStaticOrVite: false }));
+    await new Promise<void>(resolve => httpServer!.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(httpServer.address() as { port: number }).port}`;
+    const request = (route: string, init: RequestInit = {}) =>
+      fetch(origin + '/api' + route, {
+        ...init,
+        headers: { Cookie: cookie!, 'Content-Type': 'application/json', ...init.headers },
+      });
+    return { cookie, request };
+  }
 
   it('migrates legacy JSONB without changing raw settlement data, with idempotency and digest protection', async () => {
     const record = await store.insertHistory({front:JSON.stringify(draws), excluded:'{"actual_prize":123.45}',purchased:true});
@@ -460,4 +491,346 @@ suite('PostgreSQL stability and failure recovery', () => {
     expect((await request('/data/import', { method: 'POST', body: JSON.stringify(large) })).status).toBe(200);
     expect((await store.exportAllHistory()).length).toBe(1);
   });
+
+  it('persists generate, reroll, and probability recalculation atomically and rolls back on target drift or purchased conflict', async () => {
+    const latestDraw = {
+      lotteryDrawNum: '26106',
+      lotteryDrawTime: '2026-09-16',
+      lotteryDrawResult: '14 17 21 25 28 04 06',
+    };
+    await store.upsertOfficialDraws([latestDraw]);
+    const { request } = await startAuthedHttpServer(latestDraw);
+    const p5 = PACKAGES.find(item => item.id === 'p_5')!;
+
+    const genRes = await request('/generate', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'stats', pkg: p5, objective: 'any_prize', persist: true }),
+    });
+    expect(genRes.status).toBe(201);
+    const genBody = await genRes.json() as {
+      draws: typeof draws;
+      persistedSource: string;
+      record: { id: string; excluded: string };
+    };
+    expect(genBody.persistedSource).toBe('coverage_engine');
+    expect(genBody.record.id).toBeTruthy();
+
+    const genHistoryRows = await query(
+      'select id, purchased, draws, metadata from draw_history where id = $1::uuid',
+      [genBody.record.id],
+    );
+    expect(genHistoryRows.rows).toHaveLength(1);
+    expect(genHistoryRows.rows[0]).toMatchObject({
+      id: genBody.record.id,
+      purchased: false,
+      draws: genBody.draws,
+      metadata: {
+        mode: 'stats',
+        package_id: 'p_5',
+        source: 'coverage_engine',
+        ticket_revision: 1,
+        target_draw_num: '26107',
+        target_draw_date: '2026-09-19',
+      },
+    });
+    const genBatchRows = await query(
+      'select history_record_id, package_id, mode, source, target_draw_num, target_draw_date::text, draws, diagnostics from generation_batches where history_record_id = $1::uuid',
+      [genBody.record.id],
+    );
+    expect(genBatchRows.rows).toHaveLength(1);
+    expect(genBatchRows.rows[0]).toMatchObject({
+      history_record_id: genBody.record.id,
+      package_id: 'p_5',
+      mode: 'stats',
+      source: 'coverage_engine',
+      target_draw_num: '26107',
+      target_draw_date: '2026-09-19',
+      draws: genBody.draws,
+      diagnostics: { ticketRevision: 1, parentRecordId: null },
+    });
+
+    const rerollRes = await request('/generate/reroll', {
+      method: 'POST',
+      body: JSON.stringify({
+        packageId: 'p_5',
+        draws: genBody.draws,
+        index: 1,
+        targetDrawNum: '26107',
+        targetDrawDate: '2026-09-19',
+        persist: true,
+        mode: 'stats',
+        revision: 2,
+        parentRecordId: genBody.record.id,
+      }),
+    });
+    expect(rerollRes.status).toBe(201);
+    const rerollBody = await rerollRes.json() as {
+      draws: typeof draws;
+      sourceDetail: string;
+      strategyVersion: string;
+      record: { id: string; excluded: string };
+    };
+    expect(rerollBody.record.id).toBeTruthy();
+    expect(rerollBody.record.id).not.toBe(genBody.record.id);
+    expect((await query('select count(*)::int as count from draw_history')).rows[0].count).toBe(2);
+    expect((await query('select count(*)::int as count from generation_batches')).rows[0].count).toBe(2);
+
+    const rerollHistoryRows = await query(
+      'select id, metadata from draw_history where id = $1::uuid',
+      [rerollBody.record.id],
+    );
+    expect(rerollHistoryRows.rows).toHaveLength(1);
+    expect(rerollHistoryRows.rows[0].metadata).toMatchObject({
+      mode: 'stats',
+      package_id: 'p_5',
+      source: 'random_local',
+      ticket_revision: 2,
+      parent_record_id: genBody.record.id,
+      target_draw_num: '26107',
+      target_draw_date: '2026-09-19',
+    });
+    const rerollBatchRows = await query(
+      'select history_record_id, source, strategy_version, target_draw_num, diagnostics from generation_batches where history_record_id = $1::uuid',
+      [rerollBody.record.id],
+    );
+    expect(rerollBatchRows.rows).toHaveLength(1);
+    expect(rerollBatchRows.rows[0]).toMatchObject({
+      history_record_id: rerollBody.record.id,
+      source: 'random_local',
+      strategy_version: 'random-deduplicated-v2',
+      target_draw_num: '26107',
+      diagnostics: {
+        ticketRevision: 2,
+        parentRecordId: genBody.record.id,
+        rerolledLine: 1,
+        probabilityReceiptInvalidated: true,
+      },
+    });
+
+    const probRes = await request('/generate/probability', {
+      method: 'POST',
+      body: JSON.stringify({
+        draws: rerollBody.draws,
+        targetDrawNum: '26107',
+        targetDrawDate: '2026-09-19',
+        objective: 'any_prize',
+        persist: true,
+        packageId: 'p_5',
+        mode: 'stats',
+        source: 'random_local',
+        sourceDetail: rerollBody.sourceDetail,
+        strategyVersion: rerollBody.strategyVersion,
+        revision: 3,
+        parentRecordId: rerollBody.record.id,
+      }),
+    });
+    expect(probRes.status).toBe(201);
+    const probBody = await probRes.json() as {
+      record: { id: string; excluded: string };
+    };
+    expect(probBody.record.id).toBeTruthy();
+    expect(probBody.record.id).not.toBe(rerollBody.record.id);
+    expect((await query('select count(*)::int as count from draw_history')).rows[0].count).toBe(3);
+    expect((await query('select count(*)::int as count from generation_batches')).rows[0].count).toBe(3);
+
+    const probHistoryRows = await query(
+      'select id, metadata from draw_history where id = $1::uuid',
+      [probBody.record.id],
+    );
+    expect(probHistoryRows.rows[0].metadata).toMatchObject({
+      mode: 'stats',
+      package_id: 'p_5',
+      source: 'random_local',
+      ticket_revision: 3,
+      parent_record_id: rerollBody.record.id,
+    });
+    const probBatchRows = await query(
+      'select history_record_id, source, strategy_version, diagnostics from generation_batches where history_record_id = $1::uuid',
+      [probBody.record.id],
+    );
+    expect(probBatchRows.rows).toHaveLength(1);
+    expect(probBatchRows.rows[0]).toMatchObject({
+      history_record_id: probBody.record.id,
+      source: 'random_local',
+      strategy_version: 'random-deduplicated-v2',
+      diagnostics: {
+        ticketRevision: 3,
+        parentRecordId: rerollBody.record.id,
+        probabilityReceiptInvalidated: false,
+        receiptRecalculated: true,
+      },
+    });
+
+    const tableCounts = async () => ({
+      history: (await query('select count(*)::int as count from draw_history')).rows[0].count as number,
+      batches: (await query('select count(*)::int as count from generation_batches')).rows[0].count as number,
+      events: (await query('select count(*)::int as count from history_events')).rows[0].count as number,
+    });
+
+    // Rollback isolation on target-draw drift (409)
+    const staleTarget = {
+      latestDrawNum: '26105',
+      latestDrawDate: '2026-09-14',
+      targetDrawNum: '26106',
+      targetDrawDate: '2026-09-16',
+    };
+    const driftPayload = buildGeneratedPersistencePayload({
+      pkg: p5,
+      mode: 'stats',
+      draws: rerollBody.draws,
+      source: 'random_local',
+      sourceDetail: null,
+      revision: 4,
+      parentRecordId: probBody.record.id,
+      generation: {
+        strategyVersion: 'random-deduplicated-v2',
+        targetDrawNum: staleTarget.targetDrawNum,
+        targetDrawDate: staleTarget.targetDrawDate,
+        objective: 'any_prize',
+      },
+      target: staleTarget,
+    });
+    const countsBeforeDrift = await tableCounts();
+    await expect(store.saveGeneratedTicket({
+      expectedTarget: staleTarget,
+      draws: rerollBody.draws,
+      ...driftPayload,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(await tableCounts()).toEqual(countsBeforeDrift);
+
+    // Rollback isolation on purchased-pool conflict (409)
+    await store.updateHistory(probBody.record.id, { purchased: true });
+    const currentTarget = {
+      latestDrawNum: '26106',
+      latestDrawDate: '2026-09-16',
+      targetDrawNum: '26107',
+      targetDrawDate: '2026-09-19',
+    };
+    const conflictPayload = buildGeneratedPersistencePayload({
+      pkg: p5,
+      mode: 'stats',
+      draws: rerollBody.draws,
+      source: 'random_local',
+      sourceDetail: null,
+      revision: 4,
+      parentRecordId: probBody.record.id,
+      generation: {
+        strategyVersion: 'random-deduplicated-v2',
+        targetDrawNum: currentTarget.targetDrawNum,
+        targetDrawDate: currentTarget.targetDrawDate,
+        objective: 'any_prize',
+      },
+      target: currentTarget,
+    });
+    const countsBeforeConflict = await tableCounts();
+    await expect(store.saveGeneratedTicket({
+      expectedTarget: currentTarget,
+      draws: rerollBody.draws,
+      ...conflictPayload,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(await tableCounts()).toEqual(countsBeforeConflict);
+  }, 30_000);
+
+  it('persists holiday closures in system_settings, advances target draw across active closures, and resets cleanly', async () => {
+    const latestDraw = {
+      lotteryDrawNum: '26018',
+      lotteryDrawTime: '2026-02-11',
+      lotteryDrawResult: '01 02 03 04 05 01 02',
+    };
+    await store.upsertOfficialDraws([latestDraw]);
+    const initial = await startAuthedHttpServer(latestDraw);
+
+    const getDefaultRes = await initial.request('/data/holiday-closures');
+    expect(getDefaultRes.status).toBe(200);
+    const defaultBody = await getDefaultRes.json() as {
+      closures: HolidayClosureRange[];
+      isCustomized: boolean;
+      updatedAt: string | null;
+      targetPreview: {
+        latestDrawNum: string;
+        latestDrawDate: string;
+        targetDrawNum: string;
+        targetDrawDate: string;
+        skippedHolidayLabel?: string;
+      } | null;
+    };
+    expect(defaultBody.isCustomized).toBe(false);
+    expect(defaultBody.updatedAt).toBeNull();
+    expect(defaultBody.closures).toEqual(DEFAULT_HOLIDAY_CLOSURES);
+    expect(defaultBody.targetPreview).toEqual({
+      latestDrawNum: '26018',
+      latestDrawDate: '2026-02-11',
+      targetDrawNum: '26019',
+      targetDrawDate: '2026-02-25',
+      skippedHolidayLabel: '2026年春节休市',
+    });
+    expect((await query("select count(*)::int as count from system_settings where key = 'draw_holiday_closures_v1'")).rows[0].count).toBe(0);
+
+    const disabledSpringClosures = defaultBody.closures.map(item =>
+      item.id === 'builtin-2026-spring-festival' ? { ...item, enabled: false } : item,
+    );
+    const putRes = await initial.request('/data/holiday-closures', {
+      method: 'PUT',
+      body: JSON.stringify({ closures: disabledSpringClosures }),
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = await putRes.json() as typeof defaultBody;
+    expect(putBody.isCustomized).toBe(true);
+    expect(Number.isFinite(Date.parse(putBody.updatedAt || ''))).toBe(true);
+    expect(putBody.targetPreview).toEqual({
+      latestDrawNum: '26018',
+      latestDrawDate: '2026-02-11',
+      targetDrawNum: '26019',
+      targetDrawDate: '2026-02-14',
+    });
+    expect('skippedHolidayLabel' in (putBody.targetPreview || {})).toBe(false);
+
+    const settingRows = await query("select value from system_settings where key = 'draw_holiday_closures_v1'");
+    expect(settingRows.rows).toHaveLength(1);
+    expect((settingRows.rows[0].value as HolidayClosureRange[]).find(item => item.id === 'builtin-2026-spring-festival')?.enabled).toBe(false);
+
+    // Close and reconnect store, then verify persisted customization survives reconnect
+    await new Promise<void>(resolve => httpServer!.close(() => resolve()));
+    httpServer = undefined;
+    await store.close();
+    store = newStore();
+
+    const reconnectedState = await store.getHolidayClosures();
+    expect(reconnectedState.isCustomized).toBe(true);
+    expect(reconnectedState.closures.find(item => item.id === 'builtin-2026-spring-festival')?.enabled).toBe(false);
+    expect(await store.getTargetDrawContext()).toEqual({
+      latestDrawNum: '26018',
+      latestDrawDate: '2026-02-11',
+      targetDrawNum: '26019',
+      targetDrawDate: '2026-02-14',
+    });
+
+    const reconnected = await startAuthedHttpServer(latestDraw, initial.cookie);
+    const getAfterReconnect = await reconnected.request('/data/holiday-closures');
+    expect(getAfterReconnect.status).toBe(200);
+    const afterReconnectBody = await getAfterReconnect.json() as typeof defaultBody;
+    expect(afterReconnectBody.isCustomized).toBe(true);
+    expect(afterReconnectBody.targetPreview).toEqual({
+      latestDrawNum: '26018',
+      latestDrawDate: '2026-02-11',
+      targetDrawNum: '26019',
+      targetDrawDate: '2026-02-14',
+    });
+    expect('skippedHolidayLabel' in (afterReconnectBody.targetPreview || {})).toBe(false);
+
+    const resetRes = await reconnected.request('/data/holiday-closures/reset', { method: 'POST' });
+    expect(resetRes.status).toBe(200);
+    const resetBody = await resetRes.json() as typeof defaultBody;
+    expect(resetBody.isCustomized).toBe(false);
+    expect(resetBody.updatedAt).toBeNull();
+    expect(resetBody.closures).toEqual(DEFAULT_HOLIDAY_CLOSURES);
+    expect(resetBody.targetPreview).toEqual({
+      latestDrawNum: '26018',
+      latestDrawDate: '2026-02-11',
+      targetDrawNum: '26019',
+      targetDrawDate: '2026-02-25',
+      skippedHolidayLabel: '2026年春节休市',
+    });
+    expect((await query("select count(*)::int as count from system_settings where key = 'draw_holiday_closures_v1'")).rows[0].count).toBe(0);
+  }, 30_000);
 });

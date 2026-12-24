@@ -17,3 +17,7 @@ backups
 .system_generated
 scratch
 **/._*
+e2e
+playwright.config.ts
+playwright-report
+test-results

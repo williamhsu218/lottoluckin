@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Upload, RefreshCw, Save } from 'lucide-react';
 import { apiFetch } from '../../shared/api-client';
 import OfficialSyncPanel from './OfficialSyncPanel';
+import HolidayClosuresPanel from './HolidayClosuresPanel';
 
 export default function DataSettings({historyApiUrl,onSaveHistoryApi}:{historyApiUrl:string;onSaveHistoryApi:(url:string)=>void}) {
   // 数据源与同步状态
@@ -12,8 +13,10 @@ export default function DataSettings({historyApiUrl,onSaveHistoryApi}:{historyAp
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState('');
   const [importPreview, setImportPreview] = useState<{ payload: unknown; added: number; duplicates: number; conflicts: number; invalid: { row: number; reason: string }[] } | null>(null);
+  const [statsRefreshKey, setStatsRefreshKey] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hasLoadedStatsRef = useRef(false);
 
   // 加载数据库状态
   const loadDatabaseStats = async () => {
@@ -21,6 +24,10 @@ export default function DataSettings({historyApiUrl,onSaveHistoryApi}:{historyAp
       const res = await apiFetch('/api/data/stats');
       if (res.ok) {
         setDataStats(await res.json());
+        if (hasLoadedStatsRef.current) {
+          setStatsRefreshKey(n => n + 1);
+        }
+        hasLoadedStatsRef.current = true;
       }
     } catch { setImportMessage('数据库状态读取失败，请重试'); }
   };
@@ -153,6 +160,8 @@ export default function DataSettings({historyApiUrl,onSaveHistoryApi}:{historyAp
                 </section>
 
                 <OfficialSyncPanel onCompleted={loadDatabaseStats} />
+
+                <HolidayClosuresPanel refreshKey={statsRefreshKey} />
 
                 {/* 备份与恢复 */}
                 <section className="rounded-lg border border-[var(--border-card)] bg-[var(--surface-soft)] p-5">

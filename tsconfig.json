@@ -33,6 +33,8 @@
     ".codex-deps",
     "qa-data",
     "output",
+    "playwright-report",
+    "test-results",
     "**/._*"
   ]
 }

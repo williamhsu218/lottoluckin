@@ -10,6 +10,9 @@ export default defineConfig({
       '**/._*',
       '**/node_modules/**',
       '**/dist/**',
+      'e2e/**',
+      'playwright-report/**',
+      'test-results/**',
     ],
   },
 });

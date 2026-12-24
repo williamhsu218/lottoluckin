@@ -158,6 +158,13 @@ export function useDrawHistory(localDataReady: boolean) {
     }
   }, [localDataReady]);
 
+  const prependHistoryRecord = useCallback((record: HistoryRecord) => {
+    historyRequestId.current += 1;
+    setIsFetchingHistory(false);
+    setHistory(previous => [record, ...previous.filter(item => item.id !== record.id)]);
+    setHistoryError(null);
+  }, []);
+
   const saveHistoryRecord = useCallback(async (record: NewHistoryRecord) => {
     if (!localDataReady) throw new Error('本地数据库不可用');
     try {
@@ -166,16 +173,13 @@ export function useDrawHistory(localDataReady: boolean) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || '写入本地历史失败');
-      historyRequestId.current += 1;
-      setIsFetchingHistory(false);
-      setHistory(previous => [data as HistoryRecord, ...previous.filter(item => item.id !== data.id)]);
-      setHistoryError(null);
+      prependHistoryRecord(data as HistoryRecord);
       return data as HistoryRecord;
     } catch (error) {
       setHistoryError('本地历史保存失败: ' + (error instanceof Error ? error.message : '未知错误'));
       throw error;
     }
-  }, [localDataReady]);
+  }, [localDataReady, prependHistoryRecord]);
 
   const saveCustomPurchase = useCallback(async (purchase: ParsedCustomPurchase) => {
     if (!localDataReady) {
@@ -260,6 +264,7 @@ export function useDrawHistory(localDataReady: boolean) {
     loadMoreHistory,
     togglePurchased,
     deleteRecord,
+    prependHistoryRecord,
     saveHistoryRecord,
     saveCustomPurchase,
     updateActualPrize,

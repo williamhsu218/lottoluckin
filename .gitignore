@@ -16,4 +16,6 @@ coverage/
 /codex-deps/
 /.codex-deps/
 *.dump
+/playwright-report/
+/test-results/
 

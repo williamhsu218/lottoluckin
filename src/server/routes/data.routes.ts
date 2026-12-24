@@ -1,6 +1,7 @@
 import { BACKUP_VERSION, backupDigest } from '../history-backup';
 import { HttpError, asyncHandler } from '../http-errors';
 import { Router } from 'express';
+import { validateHolidayClosures } from '../../shared/holiday-closures';
 import { validateUserPreferences } from '../../shared/user-preferences';
 import type { AdminAuthService } from '../admin-auth';
 import type { LocalStore } from '../local-store';
@@ -67,6 +68,36 @@ export function createDataRoutes({
       throw new HttpError(400, error instanceof Error ? error.message : '偏好设置格式无效');
     }
     res.json(await localStore.saveUserPreferences(validated));
+  }));
+
+  router.get('/holiday-closures', asyncHandler(async (_req, res) => {
+    if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
+    res.setHeader('Cache-Control', 'no-store');
+    const state = await localStore.getHolidayClosures();
+    const targetPreview = await localStore.getTargetDrawContext();
+    res.json({ ...state, targetPreview });
+  }));
+
+  router.put('/holiday-closures', asyncHandler(async (req, res) => {
+    if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
+    let validated;
+    try {
+      validated = validateHolidayClosures(req.body?.closures);
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : '休市日历格式无效');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    const state = await localStore.saveHolidayClosures(validated);
+    const targetPreview = await localStore.getTargetDrawContext();
+    res.json({ ...state, targetPreview });
+  }));
+
+  router.post('/holiday-closures/reset', asyncHandler(async (_req, res) => {
+    if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
+    res.setHeader('Cache-Control', 'no-store');
+    const state = await localStore.resetHolidayClosures();
+    const targetPreview = await localStore.getTargetDrawContext();
+    res.json({ ...state, targetPreview });
   }));
 
   return router;

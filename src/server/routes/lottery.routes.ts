@@ -29,7 +29,7 @@ export function createLotteryRoutes({
   }));
   let backgroundRefresh: Promise<unknown> | null = null;
   function refreshInBackground() {
-    if (backgroundRefresh) return;
+    if (process.env.DISABLE_UPSTREAM_LOTTERY_REFRESH === 'true' || backgroundRefresh) return;
     backgroundRefresh = historyService.refreshHistory().then(async payload => {
       if (payload.sync?.state === 'updated') await localStore.upsertOfficialDraws(extractOfficialResultList(payload));
     }).catch(() => console.warn('Background lottery refresh unavailable')).finally(() => { backgroundRefresh = null; });

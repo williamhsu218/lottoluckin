@@ -1,11 +1,17 @@
 import { PACKAGES } from '../../shared/lottery';
-import { isCoverageObjective, portfolioDiagnostics } from '../../shared/coverage-core';
+import { isCoverageObjective } from '../../shared/coverage-core';
 import { validateTicketDraws } from '../../shared/ticket';
 import { asyncHandler, HttpError, integerParam, requireUuid } from '../http-errors';
 import { Router } from 'express';
 import type { AdminAuthService } from '../admin-auth';
 import type { LocalStore } from '../local-store';
 import { createRequireAdminMiddleware } from '../middlewares/auth.middleware';
+import {
+  assertDrawsMatchPackage,
+  assertStrategyVersion,
+  normalizeParentRecordId,
+  normalizeRevision,
+} from '../ticket-persistence';
 
 export function createHistoryRoutes({
   adminAuth,
@@ -36,54 +42,89 @@ export function createHistoryRoutes({
     } catch (error) { throw new HttpError(400, error instanceof Error ? error.message : '票面格式无效'); }
     const pkg = PACKAGES.find(p => p.id === metadata.package_id);
     const generated = ['random', 'stats', 'iching'].includes(metadata.mode);
-    const context = req.body?.generation || {};
-    const target = generated || req.body?.purchased === true
+    const context = req.body?.generation && typeof req.body.generation === 'object' && !Array.isArray(req.body.generation)
+      ? req.body.generation
+      : {};
+    const target = generated
       ? await localStore.getTargetDrawContext()
       : null;
-    if ((generated || req.body?.purchased === true) && !target) {
+    if (generated && !target) {
       throw new HttpError(503, '最新开奖期号不可用，无法确定投注目标期');
+    }
+    const strategyVersion = assertStrategyVersion(context.strategyVersion);
+    if (context.historySampleSize !== undefined && (!Number.isInteger(context.historySampleSize) || context.historySampleSize < 0 || context.historySampleSize > 5000)) {
+      throw new HttpError(400, '历史样本数量无效');
     }
     if (generated) {
       if (!pkg) throw new HttpError(400, '套票类型无效');
-      const configs = pkg.configs.flatMap(c => Array.from({ length: c.count }, () => c));
-      if (draws.length !== configs.length || draws.some((d, i) => d.front.length !== configs[i].f || d.back.length !== configs[i].b)) throw new HttpError(400, '号码数量与套票不一致');
-      metadata.price = pkg.price; metadata.pkg = pkg.name; metadata.additional = false;
+      assertDrawsMatchPackage(draws, pkg);
+      metadata.price = pkg.price;
+      metadata.pkg = pkg.name;
+      metadata.additional = false;
       if (req.body?.purchased === true) throw new HttpError(400, '请先保存生成票面，再标记实购');
-      if (!Number.isInteger(metadata.ticket_revision) || metadata.ticket_revision < 1) metadata.ticket_revision = 1;
-      if (metadata.parent_record_id) requireUuid(metadata.parent_record_id);
+      metadata.ticket_revision = normalizeRevision(metadata.ticket_revision);
+      const parentRecordId = normalizeParentRecordId(metadata.parent_record_id);
+      if (parentRecordId) metadata.parent_record_id = parentRecordId;
       if (context.targetDrawNum !== target!.targetDrawNum || context.targetDrawDate !== target!.targetDrawDate) {
         throw new HttpError(409, '目标期已变化，请刷新开奖后重新生成号码');
       }
-      const purchasedDraws = await localStore.purchasedDrawsForTarget(target!);
-      const uniqueness = portfolioDiagnostics(draws, purchasedDraws);
-      if (uniqueness.internalDuplicateLineCount > 0) throw new HttpError(400, '复式展开后存在重复标准注，请重新生成');
-      if (uniqueness.externalDuplicateLineCount > 0) throw new HttpError(409, '号码与本期已购票重复，请重新生成');
+      if (context.objective !== undefined && !isCoverageObjective(context.objective)) {
+        throw new HttpError(400, '覆盖目标无效');
+      }
+      if (isCoverageObjective(context.objective)) metadata.coverage_objective = context.objective;
+      metadata.target_draw_num = target!.targetDrawNum;
+      metadata.target_draw_date = target!.targetDrawDate;
+      const contextDiagnostics = context.diagnostics && typeof context.diagnostics === 'object' && !Array.isArray(context.diagnostics)
+        ? context.diagnostics as Record<string, unknown>
+        : {};
+      const historyInput = {
+        ...(req.body?.id ? { id: requireUuid(req.body.id) } : {}),
+        front: JSON.stringify(draws),
+        back: '[]',
+        excluded: JSON.stringify(metadata),
+        purchased: false,
+        draws,
+        metadata,
+      };
+      const generationInput = {
+        packageId: pkg.id,
+        mode: metadata.mode,
+        source: typeof metadata.source === 'string' ? metadata.source : 'random_local',
+        sourceDetail: typeof metadata.source_detail === 'string' ? metadata.source_detail : null,
+        strategyVersion: strategyVersion || null,
+        historyCutoffDrawNum: typeof context.historyCutoffDrawNum === 'string' && context.historyCutoffDrawNum
+          ? context.historyCutoffDrawNum
+          : null,
+        historySampleSize: context.historySampleSize || 0,
+        targetDrawNum: target!.targetDrawNum,
+        targetDrawDate: target!.targetDrawDate,
+        draws,
+        diagnostics: {
+          ...contextDiagnostics,
+          ticketRevision: metadata.ticket_revision,
+          parentRecordId: parentRecordId || null,
+        },
+      };
+      const { record } = await localStore.saveGeneratedTicket({
+        expectedTarget: target!,
+        draws,
+        historyInput,
+        generationInput,
+      });
+      return res.status(201).json(record);
     }
-    if (target) {
-      metadata.target_draw_num = target.targetDrawNum;
-      metadata.target_draw_date = target.targetDrawDate;
-    }
-    if (generated && context.objective !== undefined && !isCoverageObjective(context.objective)) {
-      throw new HttpError(400, '覆盖目标无效');
-    }
-    if (generated && isCoverageObjective(context.objective)) metadata.coverage_objective = context.objective;
-    if (context.strategyVersion && ![
-      'random-v1', 'coverage-any-prize-v1', 'coverage-any-prize-v2',
-      'random-deduplicated-v2', 'coverage-objective-v3', 'coverage-objective-v4', 'iching-seeded-uniform-v1',
-    ].includes(context.strategyVersion)) throw new HttpError(400, '策略版本无效');
-    if (context.historySampleSize !== undefined && (!Number.isInteger(context.historySampleSize) || context.historySampleSize < 0 || context.historySampleSize > 5000)) throw new HttpError(400, '历史样本数量无效');
-    const record = await localStore.saveTicket({
-      ...(req.body?.id ? { id: requireUuid(req.body.id) } : {}),
-      front: JSON.stringify(draws), back: '[]', excluded: JSON.stringify(metadata),
-      purchased: req.body?.purchased === true,
-    }, generated ? {
-      packageId: pkg!.id, mode: metadata.mode, source: typeof metadata.source === 'string' ? metadata.source : 'random_local',
-      sourceDetail: typeof metadata.source_detail === 'string' ? metadata.source_detail : null,
-      strategyVersion: context.strategyVersion || null, historyCutoffDrawNum: context.historyCutoffDrawNum || null,
-      historySampleSize: context.historySampleSize || 0,
-      targetDrawNum: target?.targetDrawNum || null, targetDrawDate: target?.targetDrawDate || null, draws,
-      diagnostics: { ...context.diagnostics, ticketRevision: metadata.ticket_revision, parentRecordId: metadata.parent_record_id || null },
-    } : undefined);
+    const isPurchased = req.body?.purchased === true;
+    const record = await localStore.saveTicket(
+      {
+        ...(req.body?.id ? { id: requireUuid(req.body.id) } : {}),
+        front: JSON.stringify(draws),
+        back: '[]',
+        excluded: JSON.stringify(metadata),
+        purchased: isPurchased,
+      },
+      undefined,
+      isPurchased ? { bindCurrentTargetWhenPurchased: true } : undefined,
+    );
     res.status(201).json(record);
   }));
 
@@ -118,15 +159,10 @@ export function createHistoryRoutes({
     if (req.body?.purchased === true && typeof req.body?.excluded !== 'string') throw new HttpError(400, '标记实购时缺少票面元数据');
     let normalizedExcluded = typeof req.body?.excluded === 'string' ? req.body.excluded : undefined;
     if (req.body?.excluded !== undefined) {
+      if (typeof req.body.excluded !== 'string') throw new HttpError(400, '元数据格式无效');
       try {
         const metadata = JSON.parse(req.body.excluded);
         if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error();
-        if (req.body?.purchased === true) {
-          const target = await localStore.getTargetDrawContext();
-          if (!target) throw new HttpError(503, '最新开奖期号不可用，无法标记实购');
-          metadata.target_draw_num = target.targetDrawNum;
-          metadata.target_draw_date = target.targetDrawDate;
-        }
         normalizedExcluded = JSON.stringify(metadata);
       } catch (error) {
         if (error instanceof HttpError) throw error;
@@ -136,6 +172,7 @@ export function createHistoryRoutes({
     const record = await localStore.updateHistory(requireUuid(req.params.id), {
       purchased: typeof req.body?.purchased === 'boolean' ? req.body.purchased : undefined,
       excluded: normalizedExcluded,
+      ...(req.body?.purchased === true ? { bindCurrentTargetWhenPurchased: true } : {}),
     });
     if (!record) return res.status(404).json({ error: '历史记录不存在' });
     res.json(record);

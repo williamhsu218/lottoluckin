@@ -110,7 +110,7 @@ export default function App() {
     loadMoreHistory,
     togglePurchased,
     deleteRecord,
-    saveHistoryRecord,
+    prependHistoryRecord,
     saveCustomPurchase,
     updateActualPrize,
   } = useDrawHistory(localDataReady);
@@ -371,11 +371,11 @@ export default function App() {
     generator.generateLotto({
       lotteryResults,
       localDataReady,
-      onSaveRecord: saveHistoryRecord,
+      onRecordPersisted: prependHistoryRecord,
       onUpdateOfficialHistory: persistOfficialResults,
       onError: msg => setNoticeMessage(msg),
     });
-  }, [generator, localDataReady, lotteryResults, persistOfficialResults, saveHistoryRecord]);
+  }, [generator, localDataReady, lotteryResults, persistOfficialResults, prependHistoryRecord]);
 
   return (
       <AppShell
