@@ -13,6 +13,7 @@ import { backupDigest } from './history-backup';
 import { createApp } from './app';
 import { createOfficialHistoryService } from './official-history-service';
 import { PACKAGES } from '../shared/lottery';
+import { DEFAULT_USER_PREFERENCES } from '../shared/user-preferences';
 
 const url = process.env.TEST_DATABASE_URL;
 // Never run write tests on the production database, even if DATABASE_URL is set.
@@ -152,6 +153,29 @@ suite('PostgreSQL stability and failure recovery', () => {
       .toEqual({ target_draw_num: '26107', target_draw_date: '2026-09-19' });
   });
 
+  it('persists and updates user preferences across store reconnects', async () => {
+    expect(await store.getUserPreferences()).toEqual({ preferences: null, updatedAt: null });
+
+    const initial = {
+      ...DEFAULT_USER_PREFERENCES,
+      defaultPackageId: 'p_66',
+      defaultGenMode: 'iching' as const,
+      backtestDefaultYears: 0,
+    };
+    const saved = await store.saveUserPreferences(initial);
+    expect(saved.preferences).toEqual(initial);
+    expect(Number.isFinite(Date.parse(saved.updatedAt))).toBe(true);
+
+    await store.close();
+    store = newStore();
+    expect(await store.getUserPreferences()).toEqual(saved);
+
+    const updated = { ...initial, backtestPageSize: 20, showMetricsBadge: false };
+    const savedAgain = await store.saveUserPreferences(updated);
+    expect(savedAgain.preferences).toEqual(updated);
+    expect(await store.getUserPreferences()).toEqual(savedAgain);
+  });
+
   it('round-trips v2 backup losslessly, preserves conflicts and rejects invalid batches atomically', async () => {
     const original = await store.insertHistory({ id: randomUUID(), userId: randomUUID(), front: JSON.stringify(draws), back: '[]',
       excluded: '{"actual_prize":18,"pkg":"historic"}', purchased: true, createdAt: '2024-01-02T03:04:05.678Z', sourceSystem: 'archive_fixture' });
@@ -229,6 +253,12 @@ suite('PostgreSQL stability and failure recovery', () => {
     const post = (route: string, body: unknown) => fetch(origin + '/api' + route, {
       method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
+    const get = (route: string) => fetch(origin + '/api' + route, {
+      headers: { Cookie: cookie },
+    });
+    const put = (route: string, body: unknown) => fetch(origin + '/api' + route, {
+      method: 'PUT', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
     const pkg = { id: 'p_1', name: '标准1注', price: 2, desc: '1注单式，基本投注', configs: [{ f: 5, b: 2, count: 1 }] };
     const generatedResponse = await post('/generate', { mode: 'random', pkg, results: [], objective: 'any_prize' });
     expect(generatedResponse.status).toBe(200);
@@ -290,6 +320,87 @@ suite('PostgreSQL stability and failure recovery', () => {
       expect(save.status).toBe(201);
     }
     expect((await query("select count(*)::int as count from generation_batches where strategy_version='coverage-objective-v4'")).rows[0].count).toBe(2);
+
+    const fivePkg = PACKAGES.find(item => item.id === 'p_5')!;
+    const fiveDraws = [
+      { front: [6, 7, 8, 9, 10], back: [3, 4] },
+      { front: [11, 12, 13, 14, 15], back: [5, 6] },
+      { front: [16, 17, 18, 19, 20], back: [7, 8] },
+      { front: [21, 22, 23, 24, 25], back: [9, 10] },
+      { front: [26, 27, 28, 29, 30], back: [11, 12] },
+    ];
+    const rerollResponse = await post('/generate/reroll', {
+      packageId: fivePkg.id,
+      draws: fiveDraws,
+      index: 2,
+      targetDrawNum: '26107',
+      targetDrawDate: '2026-09-19',
+    });
+    expect(rerollResponse.status).toBe(200);
+    const rerolled = await rerollResponse.json() as {
+      draws: typeof fiveDraws;
+      strategyVersion: string;
+      probabilityReceiptInvalidated: boolean;
+      generation: {
+        strategyVersion: string;
+        targetDrawNum: string;
+        targetDrawDate: string;
+        diagnostics: { rerolledLine: number; probabilityReceiptInvalidated: boolean };
+      };
+    };
+    expect(rerolled.strategyVersion).toBe('random-deduplicated-v2');
+    expect(rerolled.probabilityReceiptInvalidated).toBe(true);
+    expect(rerolled.draws).toHaveLength(5);
+    expect(rerolled.draws[0]).toEqual(fiveDraws[0]);
+    expect(rerolled.draws[1]).toEqual(fiveDraws[1]);
+    expect(rerolled.draws[3]).toEqual(fiveDraws[3]);
+    expect(rerolled.draws[4]).toEqual(fiveDraws[4]);
+    expect(rerolled.draws[2]).not.toEqual(draws[0]);
+    expect(new Set([draws[0], ...rerolled.draws].map(draw => JSON.stringify(draw))).size).toBe(6);
+    expect(rerolled.generation).toMatchObject({
+      strategyVersion: 'random-deduplicated-v2',
+      targetDrawNum: '26107',
+      targetDrawDate: '2026-09-19',
+      diagnostics: { rerolledLine: 2, probabilityReceiptInvalidated: true },
+    });
+    const staleReroll = await post('/generate/reroll', {
+      packageId: fivePkg.id,
+      draws: fiveDraws,
+      index: 2,
+      targetDrawNum: '26106',
+      targetDrawDate: '2026-09-16',
+    });
+    expect(staleReroll.status).toBe(409);
+
+    const emptyPrefsResponse = await get('/data/preferences');
+    expect(emptyPrefsResponse.status).toBe(200);
+    expect(await emptyPrefsResponse.json()).toEqual({ preferences: null, updatedAt: null });
+
+    const nextPrefs = {
+      ...DEFAULT_USER_PREFERENCES,
+      defaultPackageId: 'p_66',
+      defaultGenMode: 'iching' as const,
+      backtestDefaultYears: 0,
+      showMetricsBadge: false,
+    };
+    const savePrefsResponse = await put('/data/preferences', nextPrefs);
+    expect(savePrefsResponse.status).toBe(200);
+    const savedPrefs = await savePrefsResponse.json() as {
+      preferences: typeof nextPrefs;
+      updatedAt: string;
+    };
+    expect(savedPrefs.preferences).toEqual(nextPrefs);
+    expect(Number.isFinite(Date.parse(savedPrefs.updatedAt))).toBe(true);
+
+    const persistedPrefsResponse = await get('/data/preferences');
+    expect(persistedPrefsResponse.status).toBe(200);
+    expect(await persistedPrefsResponse.json()).toEqual(savedPrefs);
+
+    const invalidPrefsResponse = await put('/data/preferences', {
+      ...nextPrefs,
+      defaultPackageId: 'invalid_pkg',
+    });
+    expect(invalidPrefsResponse.status).toBe(400);
   }, 30_000);
 
   it('fails a password change when new-session insert fails and remains consistent after restart', async () => {

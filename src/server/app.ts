@@ -5,9 +5,18 @@ import { createRequireAdminMiddleware } from './middlewares/auth.middleware';
 import { apiErrorHandler, asyncHandler } from './http-errors';
 import path from 'node:path';
 import type { AdminAuthService } from './admin-auth';
+import {
+  createInlineGenerationExecutor,
+  type GenerationExecutor,
+} from './generation-executor';
 import type { historyService as defaultHistoryService } from './history-core';
 import type { LocalStore } from './local-store';
-import { createLoginRateLimiter, type LoginRateLimiter } from './middlewares/rate-limit.middleware';
+import {
+  createLoginRateLimiter,
+  type LoginRateLimiter,
+  type RequestRateLimiter,
+} from './middlewares/rate-limit.middleware';
+import { createSecurityHeadersMiddleware } from './middlewares/security-headers.middleware';
 import { createApiRouter } from './routes';
 
 export type AppDependencies = {
@@ -15,12 +24,16 @@ export type AppDependencies = {
   localStore: LocalStore;
   historyService?: typeof defaultHistoryService;
   rateLimiter?: LoginRateLimiter;
+  generationExecutor?: GenerationExecutor;
+  generationRateLimiter?: RequestRateLimiter;
   distPath?: string;
   enableStaticOrVite?: boolean;
 };
 
 export async function createApp(deps: AppDependencies): Promise<Express> {
   const app = express();
+  app.disable('x-powered-by');
+  app.use(createSecurityHeadersMiddleware());
 
   // Middleware
   app.set('trust proxy', 'loopback');
@@ -42,6 +55,8 @@ export async function createApp(deps: AppDependencies): Promise<Express> {
     localStore: deps.localStore,
     historyService: deps.historyService,
     rateLimiter: deps.rateLimiter || createLoginRateLimiter(),
+    generationExecutor: deps.generationExecutor ?? createInlineGenerationExecutor(),
+    generationRateLimiter: deps.generationRateLimiter,
   });
   app.use('/api', apiRouter);
 

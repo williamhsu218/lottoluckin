@@ -17,11 +17,18 @@ import {
 } from './shared/custom-backtest';
 import { buildHistoricalPrizeTrendSummary } from './shared/historical-prize-trend';
 import {
+  PACKAGES,
   parseHistoryRecord,
   type LottoResult,
   type PurchaseOption,
 } from './shared/lottery';
-import { loadStoredPreferences, type UserPreferences } from './shared/user-preferences';
+import {
+  hasStoredPreferences,
+  loadStoredPreferences,
+  sanitizeUserPreferences,
+  saveStoredPreferences,
+  type UserPreferences,
+} from './shared/user-preferences';
 
 const NoticeDialog = lazy(() => import('./components/common/NoticeDialog'));
 const CustomPurchaseDialog = lazy(() => import('./components/common/CustomPurchaseDialog'));
@@ -110,6 +117,49 @@ export default function App() {
 
   // Generator
   const generator = useGenerator(userPreferences.defaultGenMode, userPreferences.defaultPackageId);
+  const preferencesSynced = useRef(false);
+  const preferencesRevision = useRef(0);
+  const manualGeneratorChoice = useRef(false);
+  const currentTicketRef = useRef(generator.currentTicket);
+  currentTicketRef.current = generator.currentTicket;
+  const generatorIsAnimatingRef = useRef(generator.isAnimating);
+  generatorIsAnimatingRef.current = generator.isAnimating;
+  const setGeneratorMode = generator.setMode;
+  const setGeneratorPkg = generator.setPkg;
+
+  const handleSetMode = useCallback((nextMode: Parameters<typeof setGeneratorMode>[0]) => {
+    manualGeneratorChoice.current = true;
+    setGeneratorMode(nextMode);
+  }, [setGeneratorMode]);
+
+  const handleSetPkg = useCallback((nextPkg: Parameters<typeof setGeneratorPkg>[0]) => {
+    manualGeneratorChoice.current = true;
+    setGeneratorPkg(nextPkg);
+  }, [setGeneratorPkg]);
+
+  const workbenchGenerator = useMemo(
+    () => ({ ...generator, setMode: handleSetMode, setPkg: handleSetPkg }),
+    [generator, handleSetMode, handleSetPkg],
+  );
+
+  const handleSavePreferences = useCallback(async (next: UserPreferences) => {
+    preferencesRevision.current += 1;
+    const requestRevision = preferencesRevision.current;
+    const response = await apiFetch('/api/data/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body?.error || '偏好设置同步失败，请稍后重试');
+    }
+    preferencesSynced.current = true;
+    if (preferencesRevision.current !== requestRevision) return;
+    const sanitized = sanitizeUserPreferences(body?.preferences ?? next);
+    setUserPreferences(sanitized);
+    saveStoredPreferences(sanitized);
+  }, []);
 
   const pageDataError = dataError || historyError || officialHistoryError;
   const pageHasData = localDataReady && (activePage === 'workbench'
@@ -156,6 +206,57 @@ export default function App() {
       cancelled = true;
     };
   }, [dataRetry]);
+
+  // Sync user preferences with server once local database is ready
+  useEffect(() => {
+    if (!localDataReady || preferencesSynced.current) return;
+    let cancelled = false;
+    const startRevision = preferencesRevision.current;
+    apiFetch('/api/data/preferences', { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) return;
+        const body = await response.json().catch(() => null);
+        if (cancelled || preferencesRevision.current !== startRevision || !body || typeof body !== 'object') return;
+        preferencesSynced.current = true;
+        if (body.preferences) {
+          const sanitized = sanitizeUserPreferences(body.preferences);
+          setUserPreferences(sanitized);
+          saveStoredPreferences(sanitized);
+          if (currentTicketRef.current === null && !manualGeneratorChoice.current && !generatorIsAnimatingRef.current) {
+            setGeneratorMode(sanitized.defaultGenMode);
+            const nextPkg = PACKAGES.find(item => item.id === sanitized.defaultPackageId);
+            if (nextPkg) setGeneratorPkg(nextPkg);
+          }
+          return;
+        }
+        if (hasStoredPreferences()) {
+          const localPrefs = loadStoredPreferences();
+          try {
+            const migrateRes = await apiFetch('/api/data/preferences', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(localPrefs),
+            });
+            if (cancelled || preferencesRevision.current !== startRevision || !migrateRes.ok) return;
+            const migrated = await migrateRes.json().catch(() => null);
+            if (cancelled || preferencesRevision.current !== startRevision) return;
+            if (migrated?.preferences) {
+              const sanitized = sanitizeUserPreferences(migrated.preferences);
+              setUserPreferences(sanitized);
+              saveStoredPreferences(sanitized);
+            }
+          } catch {
+            // Best-effort migration; retain cached local preferences on transient error.
+          }
+        }
+      })
+      .catch(() => {
+        // Keep cached local preferences when offline or temporarily unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [localDataReady, setGeneratorMode, setGeneratorPkg]);
 
   // Fetch initial data based on active page
   useEffect(() => {
@@ -288,7 +389,7 @@ export default function App() {
         {historyWarning && activePage !== 'settings' && <p className="mb-4 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs" role="status">{historyWarning}</p>}
         {activePage === 'workbench' && pageHasData && (
           <WorkbenchPage
-            generator={generator}
+            generator={workbenchGenerator}
             history={history}
             lotteryResults={lotteryResults}
             isFetchingResults={isFetchingResults}
@@ -367,7 +468,8 @@ export default function App() {
                 localStorage.setItem('HISTORY_API_URL', url);
                 setHistoryApiUrl(url);
               }}
-              onPreferencesChange={setUserPreferences}
+              preferences={userPreferences}
+              onSavePreferences={handleSavePreferences}
             />
           </Suspense>
         )}

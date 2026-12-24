@@ -102,7 +102,11 @@ export function exactPortfolioRisk(draws: DrawSet[], cost: number) {
       }
     }
   }
-  for (const value of Object.values(tiers)) for (const key of Object.keys(value)) value[key] /= TOTAL;
+  for (const value of Object.values(tiers)) {
+    for (const key of Object.keys(value) as Array<keyof typeof value>) {
+      value[key] /= TOTAL;
+    }
+  }
   return {
     totalOutcomeCount: TOTAL, cost, anyPrizeOutcomeCount: any, anyPrizeProbability: any / TOTAL,
     multiPrizeOutcomeCount: multi, multiPrizeProbability: multi / TOTAL,

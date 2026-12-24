@@ -13,9 +13,27 @@ let root: Root, host: HTMLDivElement;
 let generator: ReturnType<typeof useGenerator>, history: ReturnType<typeof useDrawHistory>;
 function Harness() { generator = useGenerator('random', 'p_1'); history = useDrawHistory(true); return null; }
 const saved = (input: any, id = '00000000-0000-0000-0000-000000000001'): HistoryRecord => ({ ...input, id, created_at: '2026-09-08T01:00:00.000Z' });
+const rerolledLine = { front: [10, 15, 20, 25, 30], back: [4, 11] };
+let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(async () => {
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body || '{}'));
+    if (url === '/api/generate/reroll') {
+      const draws = body.draws.map((draw: any, index: number) => (index === body.index ? rerolledLine : draw));
+      return new Response(JSON.stringify({
+        draws,
+        source: 'random_engine',
+        sourceDetail: `单组重抽 · 第 ${body.index + 1} 组`,
+        strategyVersion: 'random-deduplicated-v2',
+        probabilityReceiptInvalidated: true,
+        generation: {
+          strategyVersion: 'random-deduplicated-v2',
+          targetDrawNum: body.targetDrawNum,
+          targetDrawDate: body.targetDrawDate,
+          diagnostics: { rerolledLine: body.index, probabilityReceiptInvalidated: true },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     const specs = (body.pkg?.configs || []).flatMap((config: any) =>
       Array.from({ length: config.count }, () => ({ f: config.f, b: config.b })),
     );
@@ -34,7 +52,8 @@ beforeEach(async () => {
         diagnostics: {},
       },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -64,10 +83,23 @@ describe('saved ticket lifecycle', () => {
     await act(async () => generator.setPkg(PACKAGES.find(p => p.id === 'p_88')!));
     expect(generator.currentPackage?.id).toBe('p_1'); expect(formatSavedTicket(generator.currentTicket!, true)).toContain('¥2');
     await act(async () => { await generator.rerollLine(0); });
+    const generateCall = fetchMock.mock.calls.find(([url]) => url === '/api/generate');
+    expect(generateCall).toBeDefined();
+    expect('results' in JSON.parse(String(generateCall![1]?.body || '{}'))).toBe(false);
+    const rerollCall = fetchMock.mock.calls.find(([url]) => url === '/api/generate/reroll');
+    expect(rerollCall).toBeDefined();
+    expect(JSON.parse(String(rerollCall![1]?.body || '{}'))).toEqual({
+      packageId: 'p_1',
+      draws: original.draws,
+      index: 0,
+      targetDrawNum: '26107',
+      targetDrawDate: '2026-09-19',
+    });
     expect(generator.currentRecordId).not.toBe(original.recordId);
     expect(generator.currentPackage?.price).toBe(2); expect(generator.currentTicket?.revision).toBe(2);
     expect(JSON.parse(records[1].excluded).parent_record_id).toBe(original.recordId);
     expect(records[0].front).toBe(JSON.stringify(original.draws)); expect(records[0].purchased).toBe(true);
+    expect(generator.currentDraws).toEqual([rerolledLine]);
     expect(generator.currentDraws).toEqual(JSON.parse(records[1].front));
   });
 
@@ -127,6 +159,11 @@ describe('saved ticket lifecycle', () => {
     save.mockRejectedValueOnce(new Error('database unavailable'));
     await act(async () => { await generator.rerollLine(0); });
     expect(generator.currentTicket).toBe(original); expect(generator.isAnimating).toBe(false); expect(onError).toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: '目标期已变化' }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+    await act(async () => { await generator.rerollLine(0); });
+    expect(generator.currentTicket).toBe(original);
+    expect(generator.isAnimating).toBe(false);
+    expect(onError).toHaveBeenLastCalledWith(expect.stringContaining('目标期已变化'));
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"database unavailable"}', { status: 503 })));
     await act(async () => { await expect(history.saveHistoryRecord({ front: '[]', back: '[]', excluded: '{}', purchased: false })).rejects.toThrow('database unavailable'); });
     expect(history.history).toHaveLength(0);

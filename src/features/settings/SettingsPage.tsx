@@ -25,12 +25,7 @@ import {
 } from 'lucide-react';
 import { useAdminAuth } from '../../components/common/AuthGate';
 import { PACKAGES } from '../../shared/lottery';
-import {
-  DEFAULT_USER_PREFERENCES,
-  loadStoredPreferences,
-  saveStoredPreferences,
-  type UserPreferences,
-} from '../../shared/user-preferences';
+import { type UserPreferences } from '../../shared/user-preferences';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -42,7 +37,8 @@ interface SettingsPageProps {
   onThemeChange: (theme: Theme) => void;
   onSaveHistoryApi: (url: string) => void;
   onBack: () => void;
-  onPreferencesChange?: (prefs: UserPreferences) => void;
+  preferences: UserPreferences;
+  onSavePreferences: (prefs: UserPreferences) => Promise<void>;
 }
 
 const sections: Array<{ id: SettingsSection; label: string; detail: string; icon: typeof Sliders }> = [
@@ -58,14 +54,26 @@ export default function SettingsPage({
   onThemeChange,
   onSaveHistoryApi,
   onBack,
-  onPreferencesChange,
+  preferences,
+  onSavePreferences,
 }: SettingsPageProps) {
   const { session, changePassword, logout } = useAdminAuth();
   const [section, setSection] = useState<SettingsSection>('generation');
 
   // 用户偏好设置状态
-  const [prefs, setPrefs] = useState<UserPreferences>(() => loadStoredPreferences());
+  const [prefs, setPrefs] = useState<UserPreferences>(preferences);
   const [prefsSavedMessage, setPrefsSavedMessage] = useState('');
+  const [prefsMessageIsError, setPrefsMessageIsError] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+  const prefsMessageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPrefs(preferences);
+  }, [preferences]);
+
+  useEffect(() => () => {
+    if (prefsMessageTimer.current !== null) clearTimeout(prefsMessageTimer.current);
+  }, []);
 
   // 密码修改状态
   const [currentAdminPassword, setCurrentAdminPassword] = useState('');
@@ -75,15 +83,26 @@ export default function SettingsPage({
   const [passwordMessageIsError, setPasswordMessageIsError] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
 
-  const updatePreference = <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {
+  const showPrefsMessage = (message: string, isError: boolean) => {
+    setPrefsSavedMessage(message);
+    setPrefsMessageIsError(isError);
+    if (prefsMessageTimer.current !== null) clearTimeout(prefsMessageTimer.current);
+    prefsMessageTimer.current = setTimeout(() => setPrefsSavedMessage(''), isError ? 4000 : 2200);
+  };
+
+  const updatePreference = async <K extends keyof UserPreferences>(key: K, value: UserPreferences[K]) => {
+    if (prefsSaving) return;
     const updated = { ...prefs, [key]: value };
-    setPrefs(updated);
-    const saved = saveStoredPreferences(updated);
-    if (onPreferencesChange) {
-      onPreferencesChange(updated);
+    setPrefsSaving(true);
+    try {
+      await onSavePreferences(updated);
+      setPrefs(updated);
+      showPrefsMessage('已同步至服务器', false);
+    } catch (error) {
+      showPrefsMessage(`未能保存：${error instanceof Error ? error.message : '请稍后重试'}`, true);
+    } finally {
+      setPrefsSaving(false);
     }
-    setPrefsSavedMessage(saved ? '已保存在此浏览器' : '未能保存：浏览器存储不可用');
-    setTimeout(() => setPrefsSavedMessage(''), 2200);
   };
 
   const updateAdminPassword = async () => {
@@ -128,8 +147,13 @@ export default function SettingsPage({
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-red-700 dark:text-red-400">LottoLuck</span>
                 {prefsSavedMessage && (
-                  <span className=" inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                    <Check className="h-3 w-3" /> <span role="status">{prefsSavedMessage}</span>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-sm font-bold ${
+                    prefsMessageIsError
+                      ? 'bg-red-500/10 text-red-700 dark:text-red-400'
+                      : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                  }`}>
+                    {!prefsMessageIsError && <Check className="h-3 w-3" />}
+                    <span role={prefsMessageIsError ? 'alert' : 'status'}>{prefsSavedMessage}</span>
                   </span>
                 )}
               </div>
@@ -188,11 +212,12 @@ export default function SettingsPage({
                 <div>
                   <h2 className="text-xl font-bold text-[var(--text-main)]">推演工作台偏好</h2>
                   <p className="mt-1 text-sm text-[var(--text-muted)] leading-relaxed">
-                    保存在此浏览器。默认套票与算法用于下次打开页面时的新票，不修改当前已保存票面；票面辅助与复制偏好即时生效。
+                    已同步至服务器并缓存于当前浏览器，跨设备登录自动生效。默认套票与算法用于下次打开页面时的新票，不修改当前已保存票面；票面辅助与复制偏好即时生效。
                   </p>
                 </div>
 
                 {/* 默认套票 */}
+                <fieldset disabled={prefsSaving} className="m-0 min-w-0 space-y-6 border-0 p-0">
                 <section className="rounded-lg border border-[var(--border-card)] bg-[var(--surface-soft)] p-5">
                   <div className="flex items-center justify-between gap-3">
                     <div>
@@ -213,7 +238,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('defaultPackageId', p.id)}
                           aria-pressed={active}
-                          className={`flex items-center justify-between rounded-xl border p-3 text-left transition-all ${
+                          className={`flex items-center justify-between rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             active
                               ? 'border-red-500/40 bg-red-500/8 text-[var(--text-main)]   '
                               : 'border-[var(--border-card)] bg-[var(--surface-raised)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]'
@@ -251,7 +276,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('defaultGenMode', item.id)}
                           aria-pressed={active}
-                          className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                          className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             active
                               ? 'border-red-500/40 bg-red-500/8 text-[var(--text-main)]   '
                               : 'border-[var(--border-card)] bg-[var(--surface-raised)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]'
@@ -281,7 +306,7 @@ export default function SettingsPage({
                         type="checkbox"
                         checked={prefs.showMetricsBadge}
                         onChange={e => updatePreference('showMetricsBadge', e.target.checked)}
-                        className="h-4 w-4 rounded text-red-700 "
+                        className="h-4 w-4 rounded text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
                       />
                     </label>
 
@@ -294,11 +319,12 @@ export default function SettingsPage({
                         type="checkbox"
                         checked={prefs.copyFormatDetail}
                         onChange={e => updatePreference('copyFormatDetail', e.target.checked)}
-                        className="h-4 w-4 rounded text-red-700 "
+                        className="h-4 w-4 rounded text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
                       />
                     </label>
                   </div>
                 </section>
+                </fieldset>
               </div>
             )}
 
@@ -313,6 +339,7 @@ export default function SettingsPage({
                 </div>
 
                 {/* 默认时间跨度 */}
+                <fieldset disabled={prefsSaving} className="m-0 min-w-0 space-y-6 border-0 p-0">
                 <section className="rounded-lg border border-[var(--border-card)] bg-[var(--surface-soft)] p-5">
                   <div>
                     <h3 className="text-sm font-bold text-[var(--text-main)]">默认历史回测时间跨度</h3>
@@ -333,7 +360,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('backtestDefaultYears', opt.years)}
                           aria-pressed={active}
-                          className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all ${
+                          className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             active
                               ? 'border-red-500/40 bg-red-500/8 text-[var(--text-main)]   '
                               : 'border-[var(--border-card)] bg-[var(--surface-raised)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]'
@@ -360,7 +387,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('backtestMajorPrizeThreshold', 1)}
                           aria-pressed={prefs.backtestMajorPrizeThreshold === 1}
-                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all ${
+                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             prefs.backtestMajorPrizeThreshold === 1
                               ? 'border border-[var(--border-card)] bg-[var(--surface-soft)] font-bold text-[var(--text-main)] '
                               : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -372,7 +399,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('backtestMajorPrizeThreshold', 2)}
                           aria-pressed={prefs.backtestMajorPrizeThreshold === 2}
-                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all ${
+                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             prefs.backtestMajorPrizeThreshold === 2
                               ? 'border border-[var(--border-card)] bg-[var(--surface-soft)] font-bold text-[var(--text-main)] '
                               : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -392,7 +419,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('backtestDefaultAdditional', false)}
                           aria-pressed={!prefs.backtestDefaultAdditional}
-                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all ${
+                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             !prefs.backtestDefaultAdditional
                               ? 'border border-[var(--border-card)] bg-[var(--surface-soft)] font-bold text-[var(--text-main)] '
                               : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -404,7 +431,7 @@ export default function SettingsPage({
                           type="button"
                           onClick={() => updatePreference('backtestDefaultAdditional', true)}
                           aria-pressed={prefs.backtestDefaultAdditional}
-                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all ${
+                          className={`flex-1 rounded-lg py-1.5 text-sm transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                             prefs.backtestDefaultAdditional
                               ? 'border border-[var(--border-card)] bg-[var(--surface-soft)] font-bold text-[var(--text-main)] '
                               : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -416,6 +443,7 @@ export default function SettingsPage({
                     </div>
                   </div>
                 </section>
+                </fieldset>
               </div>
             )}
 

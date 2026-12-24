@@ -13,7 +13,11 @@ describe('server API routes integration', () => {
 
   beforeAll(async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), 'lottoluck-routes-test-'));
-    const adminAuth = createAdminAuthService({ dataDir });
+    const adminAuth = createAdminAuthService({
+      dataDir,
+      defaultUsername: 'test-admin',
+      defaultPassword: 'initial-test-password',
+    });
     const localStore = createLocalStore({ databaseUrl: '' }); // in-memory/disabled mode
 
     await adminAuth.initialize();
@@ -34,9 +38,12 @@ describe('server API routes integration', () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
   });
 
-  it('GET /api/health returns health status', async () => {
+  it('GET /api/health returns health status and security headers', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-powered-by')).toBeNull();
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
     const body = await res.json();
     expect(body.status).toBe('ok');
     expect(body.service).toBe('lottoluck');
@@ -53,7 +60,7 @@ describe('server API routes integration', () => {
     const res = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'willhsu', password: 'wrongpassword' }),
+      body: JSON.stringify({ username: 'test-admin', password: 'wrongpassword' }),
     });
     expect(res.status).toBe(401);
     const body = await res.json();
@@ -65,7 +72,7 @@ describe('server API routes integration', () => {
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'willhsu', password: '123455' }),
+      body: JSON.stringify({ username: 'test-admin', password: 'initial-test-password' }),
     });
     expect(loginRes.status).toBe(200);
     const cookieHeader = loginRes.headers.get('set-cookie');
@@ -81,7 +88,7 @@ describe('server API routes integration', () => {
     const sessionBody = await sessionRes.json();
     expect(sessionBody).toEqual({
       authenticated: true,
-      username: 'willhsu',
+      username: 'test-admin',
       mustChangePassword: true,
     });
 

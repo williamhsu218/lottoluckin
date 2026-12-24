@@ -38,6 +38,8 @@ services:
       PORT: "3000"
       DATA_DIR: /app/data
       DATABASE_URL: postgresql://lottoluck:${POSTGRES_PASSWORD:-lottoluck_local_only}@postgres:5432/lottoluck
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

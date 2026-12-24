@@ -1,4 +1,12 @@
-# LottoLuck 2.6.2
+# LottoLuck 2.7.0
+
+2.7.0 完成计算隔离、服务端一致性与工程安全加固：
+
+- Worker 线程隔离：将号码生成、覆盖率分析与单组重抽迁至独立的 `dist/generation-worker.js` 工作线程，避免高耗时计算阻塞 API 事件循环，支持队列上限、任务超时与自动重建。
+- 索引化目标期查询：`purchasedDrawsForTarget` 按 `metadata->>'target_draw_num'` 过滤并保留无目标期历史记录的向后兼容查询。
+- 服务端去重重抽与用户偏好持久化：新增 `POST /api/generate/reroll`（按目标期与已购池严格去重，并失效旧概率回执）以及 `GET`/`PUT /api/data/preferences`（写入 PostgreSQL）。
+- 安全加固：移除内置管理员默认口令，首次初始化改为环境变量驱动或生成一次性随机口令并强制首次登录修改；启用 CSP 与基础安全响应头、登录失败限流及号码计算请求限流。
+- 严格类型与 CI：开启 TypeScript `strict: true`，新增 GitHub Actions 工作流（`.github/workflows/ci.yml`），覆盖 `verify`、`verify:artifact` 与 PostgreSQL 集成测试。
 
 2.6.2 已修复联合覆盖生成被开奖刷新卡住的问题：所有模式使用本地权威快照生成，后台刷新具有整体超时与重试恢复。详见 [号码生成修复验收](docs/releases/2026-11-02-2.6.2-generation-timeout.md)。
 
@@ -41,6 +49,8 @@ npm run dev
 ## 环境变量
 
 复制 `.env.example` 为 `.env.local` 或 `.env`，按需填写。生产环境只需要 `DATABASE_URL`（Docker 版由 Compose 注入）和可选的 `POSTGRES_PASSWORD`。
+
+首次初始化管理员账户时可通过 `ADMIN_USERNAME`（默认 `admin`）与 `ADMIN_PASSWORD`（至少 8 位）指定初始凭证；若未设置 `ADMIN_PASSWORD`，服务会生成一次性随机密码并打印到启动日志。无论初始密码是通过 `ADMIN_PASSWORD` 提供还是自动生成，首次登录后均必须修改。
 
 2.4.0 起已移除 Gemini / OpenAI-compatible 大模型接入：不再读取 `GEMINI_*`、`LLM_*` 环境变量，设置页不再提供模型连接，`/api/settings/llm` 与 `/api/ai/generate` 已下线。号码生成统一走 `POST /api/generate`，全部在本地完成。
 

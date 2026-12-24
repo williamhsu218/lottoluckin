@@ -117,8 +117,8 @@ describe('lottery rule helpers', () => {
 
     expect(result?.drawNum).toBe('26047');
     expect(result?.winningLines).toHaveLength(1);
-    expect(result?.winningLines[0].highestPrize).toBe(1);
-    expect(result?.winningLines[0].hasFloating).toBe(true);
+    expect(result?.winningLines?.[0].highestPrize).toBe(1);
+    expect(result?.winningLines?.[0].hasFloating).toBe(true);
   });
 
   it('leaves unannounced floating prizes incomplete for an additional purchase', () => {
@@ -134,7 +134,7 @@ describe('lottery rule helpers', () => {
     }]);
 
     expect(result?.additional).toBe(true);
-    expect(result?.winningLines[0].totalPrizeNum).toBeNull();
+    expect(result?.winningLines?.[0].totalPrizeNum).toBeNull();
   });
 
   it('moves purchases at or after 21:00 to the next draw date', () => {
@@ -158,7 +158,7 @@ describe('lottery rule helpers', () => {
     ]);
 
     expect(result?.drawNum).toBe('26048');
-    expect(result?.winningLines[0].highestPrize).toBe(1);
+    expect(result?.winningLines?.[0].highestPrize).toBe(1);
   });
 
   it('uses the persisted target issue instead of re-inferring it from purchase time', () => {
@@ -180,7 +180,7 @@ describe('lottery rule helpers', () => {
     ]);
 
     expect(result?.drawNum).toBe('26048');
-    expect(result?.winningLines[0].highestPrize).toBe(1);
+    expect(result?.winningLines?.[0].highestPrize).toBe(1);
   });
 
   it('reports best partial hits when no prize is won', () => {

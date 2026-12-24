@@ -755,6 +755,7 @@ export function generateCoverageDraws({
     }
   }
   if (!bestDraws) throw new Error('Unable to create a portfolio without duplicate standard lines');
+  let selectedDraws: DrawSet[] = bestDraws;
   // Keep the best original candidate, then accept only exact-union improvements.
   // This preserves the v3 candidate pool as a floor under identical seeds and
   // constraints. Never optimize against the receipt's Monte Carlo sample.
@@ -767,26 +768,26 @@ export function generateCoverageDraws({
   for (let attempt = 0; attempt < refinements; attempt += 1) {
     const slot = mutableSlots[Math.floor(random() * mutableSlots.length)];
     const field = random() < 0.5 ? 'front' : 'back';
-    const numbers = bestDraws[slot][field];
+    const numbers = selectedDraws[slot][field];
     const remove = Math.floor(random() * numbers.length);
     const remaining = numbers.filter((_number, index) => index !== remove);
     const next = weightedSample(field === 'front' ? FRONT_MAX : BACK_MAX, numbers.length,
       field === 'front' ? weights.front : weights.back, random, null, remaining);
-    const candidate = bestDraws.map((draw, index) => index === slot ? { ...draw, [field]: next } : draw);
+    const candidate: DrawSet[] = selectedDraws.map((draw, index) => index === slot ? { ...draw, [field]: next } : draw);
     const uniqueness = portfolioDiagnostics(candidate, excludedLines);
     if (uniqueness.internalDuplicateLineCount || uniqueness.externalDuplicateLineCount) continue;
     refinementCandidatesEvaluated += 1;
     const score = exactAnyCount ? exactAnyCount(candidate) : objectiveScore(candidate, excludedLines, objective);
-    if (score > bestScore) { bestDraws = candidate; bestScore = score; exactCoverage = false; }
+    if (score > bestScore) { selectedDraws = candidate; bestScore = score; exactCoverage = false; }
   }
   const analysis = analyzeCoveragePortfolio({
-    draws: bestDraws,
+    draws: selectedDraws,
     excludedDraws: excludedLines,
     objective,
     probabilitySampleSize,
   });
   return {
-    draws: bestDraws,
+    draws: selectedDraws,
     strategyVersion: COVERAGE_STRATEGY_VERSION,
     diagnostics: {
       ...analysis,

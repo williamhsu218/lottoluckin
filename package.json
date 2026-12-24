@@ -1,11 +1,11 @@
 {
   "name": "lottoluckin",
   "private": true,
-  "version": "2.6.2",
+  "version": "2.7.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js && esbuild scripts/migrate-history-jsonb.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/migrate-history-jsonb.js && node scripts/write-release-manifest.mjs",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js && esbuild src/server/generation-worker.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/generation-worker.js && esbuild scripts/migrate-history-jsonb.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/migrate-history-jsonb.js && node scripts/write-release-manifest.mjs",
     "start": "node dist/server.js",
     "preview": "vite preview",
     "clean": "rm -rf dist",

@@ -26,8 +26,25 @@ function adminFromRow(row: any): StoredAdmin {
     mustChangePassword: Boolean(row.must_change_password), updatedAt: new Date(row.updated_at).toISOString() };
 }
 
-export function createAdminAuthService({ dataDir, pool, defaultUsername = 'willhsu', defaultPassword = '123455', now = () => Date.now() }:
-  { dataDir: string; pool?: Pool | null; defaultUsername?: string; defaultPassword?: string; now?: () => number }) {
+export const DEFAULT_ADMIN_USERNAME = 'admin';
+
+export function createAdminAuthService({
+  dataDir,
+  pool,
+  defaultUsername = process.env.ADMIN_USERNAME,
+  defaultPassword = process.env.ADMIN_PASSWORD,
+  now = () => Date.now(),
+  onBootstrapPassword = (username, password) => {
+    console.warn(`[LottoLuck] Initialized admin account "${username}" with one-time password: ${password} (must be changed on first login)`);
+  },
+}: {
+  dataDir: string;
+  pool?: Pool | null;
+  defaultUsername?: string;
+  defaultPassword?: string;
+  now?: () => number;
+  onBootstrapPassword?: (username: string, password: string) => void;
+}) {
   const stateFile = path.join(dataDir, 'auth-state.json');
   let admin: StoredAdmin | null = null;
   let sessions = new Map<string, SessionRecord>();
@@ -50,9 +67,26 @@ export function createAdminAuthService({ dataDir, pool, defaultUsername = 'willh
     const combined = await readOptional(stateFile);
     let user = combined?.admin || await readOptional(path.join(dataDir, 'auth.json'));
     if (!user) {
+      const resolvedUsername = (defaultUsername || '').trim() || DEFAULT_ADMIN_USERNAME;
+      let resolvedPassword: string;
+      let generated = false;
+      if (defaultPassword !== undefined && defaultPassword !== '') {
+        if (defaultPassword.length < 8) throw new AdminAuthError('WEAK_PASSWORD');
+        resolvedPassword = defaultPassword;
+      } else {
+        resolvedPassword = randomBytes(16).toString('base64url');
+        generated = true;
+      }
       const salt = randomBytes(16).toString('hex');
-      user = { version: 1, username: defaultUsername, salt, passwordHash: passwordHash(defaultPassword, salt),
-        mustChangePassword: true, updatedAt: new Date(now()).toISOString() } satisfies StoredAdmin;
+      user = {
+        version: 1,
+        username: resolvedUsername,
+        salt,
+        passwordHash: passwordHash(resolvedPassword, salt),
+        mustChangePassword: true,
+        updatedAt: new Date(now()).toISOString(),
+      } satisfies StoredAdmin;
+      if (generated) onBootstrapPassword(resolvedUsername, resolvedPassword);
     }
     if (!user.username || !user.salt || !/^[a-f0-9]{128}$/.test(user.passwordHash || '')) throw new Error('Invalid admin auth file');
     let records: SessionRecord[] = [];

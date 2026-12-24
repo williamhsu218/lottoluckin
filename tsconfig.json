@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "strict": true,
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",
@@ -27,6 +28,11 @@
     "node_modules",
     "dist",
     "releases",
+    "backups",
+    "codex-deps",
+    ".codex-deps",
+    "qa-data",
+    "output",
     "**/._*"
   ]
 }

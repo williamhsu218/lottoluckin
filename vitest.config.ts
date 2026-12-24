@@ -4,7 +4,10 @@ export default defineConfig({
   test: {
     exclude: [
       'releases/**',
-      '**/._*.test.ts',
+      'backups/**',
+      'codex-deps/**',
+      '.codex-deps/**',
+      '**/._*',
       '**/node_modules/**',
       '**/dist/**',
     ],

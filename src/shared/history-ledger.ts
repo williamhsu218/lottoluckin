@@ -83,11 +83,12 @@ export function buildHistoryLedger(history: LedgerHistoryRecord[], lotteryResult
         };
       }
 
-      const estimatedPrize = match.winningLines.some(line => line.totalPrizeNum == null) ? null : match.winningLines.reduce(
-        (sum: number, line: { totalPrizeNum?: number }) => sum + (Number(line.totalPrizeNum) || 0),
+      const winningLines = match.winningLines ?? [];
+      const estimatedPrize = winningLines.some(line => line.totalPrizeNum == null) ? null : winningLines.reduce(
+        (sum: number, line: { totalPrizeNum?: number | null }) => sum + (Number(line.totalPrizeNum) || 0),
         0,
       );
-      const won = match.winningLines.length > 0;
+      const won = winningLines.length > 0;
       const prize = actualPrize ?? estimatedPrize;
 
       return {
@@ -98,7 +99,7 @@ export function buildHistoryLedger(history: LedgerHistoryRecord[], lotteryResult
         prize,
         estimatedPrize,
         actualPrize,
-        prizeIsEstimated: actualPrize == null && match.winningLines.some((line: { hasFloating?: boolean }) => Boolean(line.hasFloating)),
+        prizeIsEstimated: actualPrize == null && winningLines.some((line: { hasFloating?: boolean }) => Boolean(line.hasFloating)),
         net: prize == null ? null : prize - cost,
         status: won ? 'won' : 'lost',
         match,

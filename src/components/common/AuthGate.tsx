@@ -41,7 +41,7 @@ function AuthShell({ children }: { children: ReactNode }) {
 }
 
 function LoginPanel({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
-  const [username, setUsername] = useState('willhsu');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -77,14 +77,14 @@ function LoginPanel({ onLogin }: { onLogin: (username: string, password: string)
             <span className="mb-2 block text-xs font-bold text-[var(--text-muted)]">管理员账号</span>
             <span className="auth-login-field flex items-center gap-3 rounded-lg border border-[var(--border-card)] bg-[var(--bg-input)] px-4">
               <UserRound className="h-4 w-4 text-[var(--text-disabled)]" />
-              <input className="h-12 min-w-0 flex-1 bg-transparent text-sm" value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" />
+              <input className="h-12 min-w-0 flex-1 bg-transparent text-sm" placeholder="请输入管理员账号" value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" autoFocus />
             </span>
           </label>
           <label className="block">
             <span className="mb-2 block text-xs font-bold text-[var(--text-muted)]">密码</span>
             <span className="auth-login-field flex items-center gap-3 rounded-lg border border-[var(--border-card)] bg-[var(--bg-input)] px-4">
               <LockKeyhole className="h-4 w-4 text-[var(--text-disabled)]" />
-              <input className="h-12 min-w-0 flex-1 bg-transparent text-sm" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" autoFocus />
+              <input className="h-12 min-w-0 flex-1 bg-transparent text-sm" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" />
             </span>
           </label>
         </div>

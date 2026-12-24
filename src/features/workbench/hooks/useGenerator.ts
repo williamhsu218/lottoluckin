@@ -1,6 +1,5 @@
 import { apiFetch } from '../../../shared/api-client';
 import { useCallback, useRef, useState } from 'react';
-import { compactResults } from '../../../shared/generation';
 import { copyToClipboard } from '../../../shared/clipboard';
 import { RANDOM_STRATEGY_VERSION, type CoverageObjective } from '../../../shared/coverage-core';
 import { PACKAGES, type DrawSet, type GenMode, type LottoResult, type PackageDef } from '../../../shared/lottery';
@@ -14,11 +13,6 @@ export const sourceLabels: Record<GenerationSource, string> = {
   random_local: '均匀随机', weighted_local: '历史走势参考', iching_local: '本地易经', local_fallback: '本地回退',
   custom_llm: '旧版 AI 推演', gemini: '旧版 Gemini 推演', coverage_engine: '联合覆盖', manual_entry: '自选录入',
 };
-export function getRandomStandard(max: number, count: number): number[] {
-  const numbers = Array.from({ length: max }, (_, i) => i + 1), result: number[] = [];
-  for (let i = 0; i < count && numbers.length; i++) result.push(...numbers.splice(Math.floor(Math.random() * numbers.length), 1));
-  return result.sort((a, b) => a - b);
-}
 type SaveRecord = (record: NewHistoryRecord) => Promise<HistoryRecord>;
 
 export function useGenerator(initialMode: GenMode = 'stats', initialPackageId = 'p_5') {
@@ -59,14 +53,34 @@ export function useGenerator(initialMode: GenMode = 'stats', initialPackageId = 
     if (busy.current || !ticket || !saveHandler.current || !ticket.draws[index] || lockedLines.has(index)) return;
     busy.current = true; setIsAnimating(true); setPhase('saving');
     try {
-      const original = ticket.draws[index];
-      const draws = ticket.draws.map((draw, i) => i === index ? { front: getRandomStandard(35, original.front.length), back: getRandomStandard(12, original.back.length) } : draw);
-      await saveDraft({ ...ticket, draws, source: 'random_local', sourceDetail: `单组重抽 · 第 ${index + 1} 组`,
+      const response = await apiFetch('/api/generate/reroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packageId: ticket.pkg.id,
+          draws: ticket.draws,
+          index,
+          targetDrawNum: ticket.generation?.targetDrawNum,
+          targetDrawDate: ticket.generation?.targetDrawDate,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || '换注失败');
+      const draws = validateTicketDraws(data.draws);
+      const sourceDetail = typeof data.sourceDetail === 'string' && data.sourceDetail
+        ? data.sourceDetail
+        : `单组重抽 · 第 ${index + 1} 组`;
+      await saveDraft({ ...ticket, draws, source: 'random_local', sourceDetail,
         revision: ticket.revision + 1, parentRecordId: ticket.recordId,
         generation: {
           ...ticket.generation,
-          strategyVersion: RANDOM_STRATEGY_VERSION,
-          diagnostics: { rerolledLine: index, probabilityReceiptInvalidated: true },
+          ...data.generation,
+          strategyVersion: data.generation?.strategyVersion || data.strategyVersion || RANDOM_STRATEGY_VERSION,
+          diagnostics: {
+            ...data.generation?.diagnostics,
+            rerolledLine: index,
+            probabilityReceiptInvalidated: true,
+          },
         } }, saveHandler.current);
     } catch (error) { errorHandler.current?.(`换注未保存，继续显示原票面：${error instanceof Error ? error.message : '请稍后重试'}`); }
     finally { busy.current = false; setIsAnimating(false); setPhase('idle'); }
@@ -105,7 +119,6 @@ export function useGenerator(initialMode: GenMode = 'stats', initialPackageId = 
     try {
       let draws: DrawSet[] = [], source: GenerationSource = 'random_local', sourceDetail: string | null = null;
       let generation: GenerationContext = { strategyVersion: RANDOM_STRATEGY_VERSION };
-      let activeResults = lotteryResults;
       const fixedDraws = ticket?.pkg.id === snapshot.id
         ? snapshot.configs.flatMap(config => Array.from({ length: config.count }, () => null as DrawSet | null))
           .map((_draw, index) => lockedLines.has(index) ? ticket.draws[index] : null)
@@ -116,7 +129,6 @@ export function useGenerator(initialMode: GenMode = 'stats', initialPackageId = 
         body: JSON.stringify({
           mode,
           pkg: snapshot,
-          results: compactResults(activeResults),
           objective,
           fixedDraws,
         }),
@@ -136,7 +148,7 @@ export function useGenerator(initialMode: GenMode = 'stats', initialPackageId = 
           : '服务端均匀随机 · 已购池去重';
       generation = data.generation || {};
       const serverHistory = extractOfficialResultList(data.historyResults);
-      if (serverHistory.length) { activeResults = serverHistory; await onUpdateOfficialHistory?.(serverHistory); }
+      if (serverHistory.length) { await onUpdateOfficialHistory?.(serverHistory); }
       const finalDraws = applyLockedDraws(draws, ticket, snapshot, lockedLines);
       const preservesPrevious = ticket?.pkg.id === snapshot.id && lockedLines.size > 0;
       await saveDraft({ draws: finalDraws, pkg: snapshot, mode, source, sourceDetail,

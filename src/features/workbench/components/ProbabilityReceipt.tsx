@@ -14,7 +14,7 @@ export default function ProbabilityReceipt({ generation, onRecalculate, busy = f
     <h3>号码已修改 · 回执待重算</h3>
     <p>原回执不适用于当前票面。原号码与回执仍保留在上一版本中。</p>
     {onRecalculate && <button className="toolbar-button" disabled={busy} onClick={onRecalculate}>{busy ? '处理中…' : '重算并保存新版本'}</button>}
-    {generation?.diagnostics?.parentRecordId && <p>上一记录：{String(generation.diagnostics.parentRecordId)}</p>}
+    {Boolean(generation?.diagnostics?.parentRecordId) && <p>上一记录：{String(generation?.diagnostics?.parentRecordId)}</p>}
   </section>;
   if (!p || !coverage) return <p className="receipt-unavailable">此记录没有已归档的概率回执。</p>;
   const exact = p.anyPrizeMethod === 'exact';

@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import type { AdminAuthService } from '../admin-auth';
+import type { GenerationExecutor } from '../generation-executor';
 import type { historyService as defaultHistoryService } from '../history-core';
 import type { LocalStore } from '../local-store';
-import type { LoginRateLimiter } from '../middlewares/rate-limit.middleware';
+import type { LoginRateLimiter, RequestRateLimiter } from '../middlewares/rate-limit.middleware';
 import { createAuthRoutes } from './auth.routes';
 import { createBacktestRoutes, createDataRoutes } from './data.routes';
 import { createHealthRoutes } from './health.routes';
@@ -15,6 +16,8 @@ export type ApiRouterDependencies = {
   localStore: LocalStore;
   historyService?: typeof defaultHistoryService;
   rateLimiter?: LoginRateLimiter;
+  generationExecutor?: GenerationExecutor;
+  generationRateLimiter?: RequestRateLimiter;
 };
 
 export function createApiRouter(deps: ApiRouterDependencies): Router {
@@ -34,6 +37,8 @@ export function createApiRouter(deps: ApiRouterDependencies): Router {
     adminAuth: deps.adminAuth,
     localStore: deps.localStore,
     historyService: deps.historyService,
+    generationExecutor: deps.generationExecutor,
+    generationRateLimiter: deps.generationRateLimiter,
   }));
 
   router.use((_req, res) => {

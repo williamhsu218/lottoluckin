@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
 import type { DrawSet, LottoResult } from '../shared/lottery';
 import { resolveTargetDrawContext, type TargetDrawContext } from '../shared/target-draw';
+import { sanitizeUserPreferences, validateUserPreferences, type UserPreferences } from '../shared/user-preferences';
 import { backupDigest, classifyBackup, validateHistoryBackup, type BackupRecord } from './history-backup';
 import { HttpError } from './http-errors';
 import { inTransaction } from './persistence';
@@ -90,14 +91,16 @@ function mapOfficialRow(row: any): LottoResult {
 export function createLocalStore({
   databaseUrl = process.env.DATABASE_URL,
   schemaFile = path.join(process.cwd(), 'db', 'schema.sql'),
+  pool: injectedPool,
 }: {
   databaseUrl?: string;
   schemaFile?: string;
+  pool?: Pool;
 } = {}) {
-  const enabled = Boolean(databaseUrl);
-  const pool = enabled ? new Pool({ connectionString: databaseUrl, max: 8, connectionTimeoutMillis: 5000, statement_timeout: 30000 }) : null;
+  const enabled = Boolean(injectedPool || databaseUrl);
+  const pool = injectedPool ?? (databaseUrl ? new Pool({ connectionString: databaseUrl, max: 8, connectionTimeoutMillis: 5000, statement_timeout: 30000 }) : null);
 
-  pool?.on('error', () => console.error('PostgreSQL idle connection unavailable'));
+  if (!injectedPool) pool?.on('error', () => console.error('PostgreSQL idle connection unavailable'));
 
   function requirePool() {
     if (!pool) throw new Error('Local PostgreSQL is not configured');
@@ -322,7 +325,13 @@ export function createLocalStore({
       `select front, draws, metadata, created_at
          from draw_history
         where purchased = true
+          and (
+            metadata->>'target_draw_num' = $1
+            or metadata->>'target_draw_num' is null
+            or metadata->>'target_draw_num' = ''
+          )
         order by created_at asc, id asc`,
+      [context.targetDrawNum],
     );
     const latestCutoff = Date.parse(`${context.latestDrawDate}T13:00:00.000Z`);
     return rows.flatMap(row => {
@@ -446,8 +455,37 @@ export function createLocalStore({
     }
   }
 
+  const USER_PREFERENCES_KEY = 'user_preferences_v1';
+
+  async function getUserPreferences(): Promise<{ preferences: UserPreferences | null; updatedAt: string | null }> {
+    const { rows } = await requirePool().query(
+      'select value, updated_at from system_settings where key = $1',
+      [USER_PREFERENCES_KEY],
+    );
+    if (!rows[0]) return { preferences: null, updatedAt: null };
+    return {
+      preferences: sanitizeUserPreferences(rows[0].value),
+      updatedAt: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
+  async function saveUserPreferences(preferences: UserPreferences): Promise<{ preferences: UserPreferences; updatedAt: string }> {
+    const validated = validateUserPreferences(preferences);
+    const { rows } = await requirePool().query(
+      `insert into system_settings (key, value, updated_at)
+       values ($1, $2::jsonb, now())
+       on conflict (key) do update set value = excluded.value, updated_at = now()
+       returning value, updated_at`,
+      [USER_PREFERENCES_KEY, JSON.stringify(validated)],
+    );
+    return {
+      preferences: sanitizeUserPreferences(rows[0].value),
+      updatedAt: new Date(rows[0].updated_at).toISOString(),
+    };
+  }
+
   async function close() {
-    if (pool) await pool.end();
+    if (pool && !injectedPool) await pool.end();
   }
 
   return {
@@ -471,6 +509,8 @@ export function createLocalStore({
     getTargetDrawContext,
     purchasedDrawsForTarget,
     latestBacktestSummary,
+    getUserPreferences,
+    saveUserPreferences,
     close,
   };
 }

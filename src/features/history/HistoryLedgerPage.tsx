@@ -601,7 +601,7 @@ function HistoryRow({
               </div>
             )}
 
-            {match?.winningLines.length ? (
+            {match?.winningLines?.length ? (
               <div className="ledger-winning-lines">
                 {match.winningLines.map((line: any) => (
                   <div key={line.lineNum}>

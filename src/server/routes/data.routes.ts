@@ -1,6 +1,7 @@
 import { BACKUP_VERSION, backupDigest } from '../history-backup';
-import { asyncHandler } from '../http-errors';
+import { HttpError, asyncHandler } from '../http-errors';
 import { Router } from 'express';
+import { validateUserPreferences } from '../../shared/user-preferences';
 import type { AdminAuthService } from '../admin-auth';
 import type { LocalStore } from '../local-store';
 import { createRequireAdminMiddleware } from '../middlewares/auth.middleware';
@@ -49,6 +50,23 @@ export function createDataRoutes({
   router.post('/import', asyncHandler(async (req, res) => {
     if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
     res.json({ success: true, ...await localStore.importHistoryBatch(req.body) });
+  }));
+
+  router.get('/preferences', asyncHandler(async (_req, res) => {
+    if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await localStore.getUserPreferences());
+  }));
+
+  router.put('/preferences', asyncHandler(async (req, res) => {
+    if (!localStore.enabled) return res.status(503).json({ error: '本地数据库未启用' });
+    let validated;
+    try {
+      validated = validateUserPreferences(req.body);
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : '偏好设置格式无效');
+    }
+    res.json(await localStore.saveUserPreferences(validated));
   }));
 
   return router;
